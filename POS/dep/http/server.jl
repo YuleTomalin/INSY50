@@ -19,7 +19,7 @@ using Oxygen, HTTP
 #     : Find a way to automate finding of csv files
 #     : Test if all files work
 
-@post "/..." function(req::HTTP.Request)
+@post "/request" function(req::HTTP.Request)
     data = json(req)
     #=
     Put processing data here
