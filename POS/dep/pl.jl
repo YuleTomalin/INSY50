@@ -22,7 +22,7 @@ export plotStdInnov
 
 #==========#
 
-#TODO (Until Nov. 26): Complete functions, and connect Julia code in some way from C# site
+#TODO: connect Julia code in some way from C# site
 
 
 # 1D Vectors for Cstate and Sstate
@@ -68,8 +68,6 @@ function plotStdInnov(steps::Vector{Int32}, standardized_innovation::Vector{Floa
         readline()
     end
 end
-
-plotStdInnov(getSteps(df), std_innov, onezeroarr, "Transaction Steps", true, __SDirPDF, 2, 500)
 
 
 @enum TransCond begin
@@ -145,7 +143,9 @@ function cif(steps::Vector{Int32}, SI::Vector{Float64}, SDI::Vector{Int64},
     end
 end
 
-cif(getSteps(df), std_innov, onezeroarr, TransCond, true, __DesDirPDF, 2, 500)
+# Calling
+#plotStdInnov(getSteps(df), std_innov, onezeroarr, "Transaction Steps", true, __SDirPDF, 2, 500)
+#cif(getSteps(df), std_innov, onezeroarr, TransCond, true, __DesDirPDF, 2, 500)
 
 
 end # module
