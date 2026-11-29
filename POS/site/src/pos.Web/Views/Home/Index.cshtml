@@ -36,13 +36,13 @@
     };
 }
 
-@* 3 containers: removed min-w-[1024px] *@
+@* 3 containers *@
 <div class="flex h-[calc(100vh-4rem)] w-full min-w-0 gap-3 p-3 bg-gray-100 overflow-hidden box-border">
 
-    @* Sidebar: Uses xl: instead of lg: so it collapses more readily *@
+    @* sidebar, it shrinks more easier *@
     <aside class="w-16 xl:w-44 flex-shrink-0 bg-white border border-gray-300 rounded-xl p-2 flex flex-col gap-2 overflow-y-auto transition-all duration-200">
         
-        <button class="category-btn w-full py-2.5 px-2 flex items-center justify-center xl:justify-start gap-3 font-bold text-gray-800 bg-gray-200 rounded-lg transition hover:bg-gray-300" data-filter="all" title="All Items">
+        <button class="category-btn w-full py-2.5 px-2 flex items-center justify-center xl:justify-start gap-3 font-semibold text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-100 transition active:scale-95" data-filter="all" title="All Items">
             <span class="text-lg">🍽️</span>
             <span class="hidden xl:inline text-sm">All Items</span>
         </button>
