@@ -22,7 +22,8 @@ export plotStdInnov
 
 #==========#
 
-#TODO: connect Julia code in some way from C# site
+#TODO: connect Julia code in some way from C# site, plus cleanup
+#TODO: finish zooming on site
 
 
 # 1D Vectors for Cstate and Sstate
@@ -143,7 +144,7 @@ function cif(steps::Vector{Int32}, SI::Vector{Float64}, SDI::Vector{Int64},
     end
 end
 
-# Calling
+# TODO: Calling (REQUEST FROM SITE, SEND PDF TO SITE)
 #plotStdInnov(getSteps(df), std_innov, onezeroarr, "Transaction Steps", true, __SDirPDF, 2, 500)
 #cif(getSteps(df), std_innov, onezeroarr, TransCond, true, __DesDirPDF, 2, 500)
 
