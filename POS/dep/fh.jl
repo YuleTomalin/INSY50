@@ -1,27 +1,43 @@
 """
     Written by: yuto
     Created At: 2026年(令和8)10月12日
-    Description: File handling file for GAIA.
+    Description: File handling for GAIA.
 """
 
 module fhMod
 
 # Using
-using CSV, DataFrames, Dates, Parsers
+using CSV, DataFrames, Dates, Parsers#, FilePathsBase
 
 # Functions
-export getClientTime, getServerTime, getCSV, dir, std_innov, getSteps, getClientState, getServerState
-
-# Includes
-
+export getClientTime, getServerTime, getCSV, dir, std_innov, getSteps
+export getClientState, getServerState
+export get_fn_fd_web
 
 #==========#
 
-# TODO: [ADMIN PAGE] ask admin what to name CSV files
-#     : automated folder finding and csv or zip
+# Plot save directories
+export __SDirPDF
+__SDirPDF = joinpath(@__DIR__, "../res/dataplot.pdf")
 
-filename::String = "transactions_2000.csv"
-__InpCSVDIR = joinpath(@__DIR__, "..", "res/")
+export __DesDirPDF
+__DesDirPDF = joinpath(@__DIR__, "../res/sdiplot.pdf")
+
+#Do l8r TODO: need server.pl
+"""
+    get_fn_fd_web(String, String)
+    ...
+    Get the file name and directory from the site.
+    ...
+"""
+function get_fn_fd_web(filename::String, filedir::String)
+    # do after Julia end is finished
+end
+
+# TODO: from site, add a choice on ADMIN PANEL/PAGE where the admin could type the directory and will be used in here + title of CSV file"
+filename::String = "transactions_2000_states.csv"
+
+__InpCSVDIR = joinpath(@__DIR__, "..", "res/data")
 global dir = joinpath(__InpCSVDIR, filename)
 
 """
@@ -104,12 +120,12 @@ end
 """
     getSteps(AbstractDataFrame)
     ...
-    Get the time steps from a transaction CSV record.
+    Get the time steps from a transaction CSV record. Outputs an Int32 vector.
     ...
 """
 function getSteps(df::DataFrame)
-    transstep = df[:, 6]
+    transstep::Vector{Int32} = df[:, 6]
     return transstep
 end
 
-end # module
+end

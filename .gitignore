@@ -93,3 +93,9 @@ bin/
 obj/
 
 *.DS_Store
+
+tests/
+
+documentation.txt
+
+.vs/

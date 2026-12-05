@@ -1,0 +1,14 @@
+.git
+.gitignore
+
+**/bin/
+**/obj/
+
+**/.vs/
+**/.vscode/
+
+**/node_modules/
+
+# remove *.csv ignore l8r
+res/data/*.csv
+res/.pdfs/*

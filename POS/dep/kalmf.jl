@@ -1,7 +1,7 @@
 """
     Written by: yuto
     Created At: 2026年(令和8)10月12日
-    Description: Main algorithm of GAIA, the Kalman Filter. This filter singles out needed data and 
+    Description: Main algorithm of GAIA, the Kalman Filter. This filter singles out needed data and outputs the Standardized innovation.
 """
 
 module kfMod
@@ -17,8 +17,7 @@ export df, std_innov
 
 #==========#
 
-measurements::Vector{Float64} = zeros(1) # zₜ
-deleteat!(measurements, 1)
+measurements = Float64[] # zₜ
 estimates = Float64[] # xₜ
 std_innov = Float64[2001]
 
@@ -30,12 +29,12 @@ for i in 1:size(C_df, 1) # using ClientTime dataframe as guide
 end
 
 # MAIN DEFINITIONS (ARBITRARY DATA, NEEDS TO BE A SCALAR AND NOT A VECTOR)
-F = 1.0         # state-transaction matrix (1x1); F = [1] since no changes in state
-H = 1.0         # measurement matrix (1x1) ; H = [1] since there is a direct measurement of the state
-Q = 0.1         # var(q)
-R = 0.5        # var(w) or var(measurements)
-x_init = 1.0   # init est
-p_init = 1.0    # init cov(xₜ₋₁)
+F::Float32 = 1.0         # state-transaction matrix (1x1); F = [1] since no changes in state
+H::Float32 = 1.0         # measurement matrix (1x1) ; H = [1] since there is a direct measurement of the state
+Q::Float32 = 0.1         # var(q)
+R::Float32 = 0.5         # var(w) or var(measurements)
+x_init::Float32 = 1.0    # init est
+p_init::Float32 = 1.0    # init cov(xₜ₋₁)
 
 
 let mu = measurement_update(
@@ -45,11 +44,6 @@ let mu = measurement_update(
     H,
     R
 )
-
-
-# DO NOT UNCOMMENT, DEBUGGING PURPOSES ONLY
-#println(@which measurement_update(x_init,p_init,measurements[1],H,R))
-
 
 push!(estimates, get_state(mu)[1])
 
@@ -65,11 +59,11 @@ for z ∈ measurements[2:end]
     xₜ₋₁ = get_state(prediction)
     pₜ₋₁ = get_covariance(prediction)
 
-    ν = z - (H * xₜ₋₁)[1] # innovation
+    ν = z .- (H .* xₜ₋₁)[1] # innovation
 
-    S = (H * pₜ₋₁ * H')[1, 1] + R[1, 1] # innovation variance
+    S = (H .* pₜ₋₁ .* H')[1, 1] .+ R[1, 1] # innovation variance
 
-    r = ν / sqrt(S) # standardized innovation
+    r = ν ./ sqrt(S) # standardized innovation
 
     push!(std_innov, r) # y2
 
@@ -81,7 +75,7 @@ for z ∈ measurements[2:end]
         R
     )
 
-    push!(estimates, get_state(mu)[1]) # y1
+    push!(estimates, get_state(mu)[1])
 end
 end ## let ... end 
 
