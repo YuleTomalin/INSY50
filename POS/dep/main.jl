@@ -10,7 +10,7 @@
         GAIA uses a 1D Kalman Filter, this means it can only input 1D matrices and vectors of type [] and not [[]] or [][], as a way
         to "clean" and in an essence, average-out, the data from noisy data. 
         
-        Noise could be interpreted as ...
+        Noise could be interpreted as the amount digital or analogue disturbance in data.
 
         Another available plotting method is by the desynchronization, although it is preferably used with the Kalman'ed plot. 
         Desynchronization in this system, is the degredation of the system during critical times and times where continuous 
@@ -27,16 +27,21 @@
 
 # Imported Libraries
 #=
-import Pkg; Pkg.add("LaTeXStrings")
-import Pkg; Pkg.add("Peaks")
-import Pkg; Pkg.add("Measures")
-import Pkg; Pkg.add("CSV")
-import Pkg; Pkg.add("DataFrames")
-import Pkg; Pkg.add("Dates")
-import Pkg; Pkg.add("Parsers")
-import Pkg; Pkg.add("KalmanFilters")
-import Pkg; Pkg.add("StatsPlots")
-import Pkg; Pkg.add("Measures")
-import Pkg; Pkg.add("Oxygen")
-import Pkg; Pkg.add("HTTP")
+using Pkg
+
+Pkg.activate("../dep")
+Pkg.add("JSON3")
+Pkg.add("LaTeXStrings")
+Pkg.add("Peaks")
+Pkg.add("Measures")
+Pkg.add("CSV")
+Pkg.add("DataFrames")
+Pkg.add("Dates")
+Pkg.add("Parsers")
+Pkg.add("KalmanFilters")
+Pkg.add("StatsPlots")
+Pkg.add("Measures")
+Pkg.add("Oxygen")
+Pkg.add("HTTP")
+Pkg.add("StatsBase")
 =#

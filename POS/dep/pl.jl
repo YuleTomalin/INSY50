@@ -7,7 +7,7 @@
 
 module plMod
 # Using
-using Plots, Measures, LaTeXStrings, Peaks, DataFrames
+using Plots, Measures, LaTeXStrings, Peaks, DataFrames, StatsBase
 
 # Includes
 include("fh.jl")
@@ -70,6 +70,36 @@ function plotStdInnov(steps::Vector{Int32}, standardized_innovation::Vector{Floa
     end
 end
 
+function plotSI(steps::Vector{Int32}, SI::Vector{Float64}, toPdf::Bool, dirPdf::String, lowerBound::Int64, upperBound::Int64)
+
+    gr()
+
+    p = plot(steps[lowerBound:upperBound], SI[lowerBound:upperBound], label = "Standardized Innovation", xlabel = "Transactions", ylabel = "Standardized Innovation", lc = :lightblue, alpha = 0.85, lw = 0.7)
+
+    if toPdf == true
+        Plots.pdf(p, dirPdf)
+        println("PDF Export complete. Exported to: ", dirPdf)
+    else 
+        gui()
+        readline()
+    end
+end
+
+function plotSDI(steps::Vector{Int32}, SDI::Vector{Int64}, toPdf::Bool, dirPdf::String, lowerBound::Int64, upperBound::Int64)
+
+    gr()
+
+    scatter!(p, steps[lowerBound:upperBound], SDI[lowerBound:upperBound], label = "SDI", mc = :red, ms = 2)
+
+    if toPdf == true
+        Plots.pdf(p, dirPdf)
+        println("PDF Export complete. Exported to: ", dirPdf)
+    else 
+        gui()
+        readline()
+    end
+end
+
 
 @enum TransCond begin
     NORMAL
@@ -122,17 +152,38 @@ function cif(steps::Vector{Int32}, SI::Vector{Float64}, SDI::Vector{Int64},
         error("Input vectors must have matching lengths.")
     end
 
+    if !(1 <= lowerBound <= upperBound <= length(steps))
+        error("Invalid plotting bounds.")
+    end
+
     conditions = TransactionCondition[]
 
     for (s, sd) ∈ zip(SI, SDI)
         push!(conditions, classifyTransaction(s, sd))
     end
 
+    condition_codes = Int.(conditions)
+
+    # Classification Summary
+    counts = countmap(conditions)
+
+    println("\n=====  TRANSACTION CLASSIFICATION SUMMARY =====")
+
+    for condition in instances(TransactionCondition)
+        println(condition, ": ", get(counts, condition, 0))
+    end
+
     gr()
 
-    p = plot(steps[lowerBound:upperBound], SI[lowerBound:upperBound], label="SI", lc=:lightblue, alpha=0.85, lw=0.30)
-    scatter!(SDI[lowerBound:upperBound], label="SDI", mc=:red, ma=1, ms=0.5)
-    #scatter!(conditions, label="CONDS", mc=:green, ma=0.8, ms=3)
+    p = plot(steps[lowerBound:upperBound], condition_codes[lowerBound:upperBound], seriestype = :scatter, label = "Classification", xlabel = "Transactions", ylabel = "Classification",
+        yticks = (
+            0:3,
+            ["N", "LA",
+             "SD",
+             "LaD"]
+        ), markersize = 4, legend = (0.2, 0.8)
+    )
+
 
 
     if toPdf == true
@@ -142,11 +193,13 @@ function cif(steps::Vector{Int32}, SI::Vector{Float64}, SDI::Vector{Int64},
         gui()
         readline()
     end
+
+    return conditions, counts
 end
 
 # TODO: Calling (REQUEST FROM SITE, SEND PDF TO SITE)
 #plotStdInnov(getSteps(df), std_innov, onezeroarr, "Transaction Steps", true, __SDirPDF, 2, 500)
-#cif(getSteps(df), std_innov, onezeroarr, TransCond, true, __DesDirPDF, 2, 500)
+cif(getSteps(df), std_innov, onezeroarr, TransCond, true, __DesDirPDF, 2, 500)
 
 
 end # module
