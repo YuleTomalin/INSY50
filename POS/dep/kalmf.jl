@@ -32,8 +32,8 @@ end
 F::Float32 = 1.0         # state-transaction matrix (1x1); F = [1] since no changes in state
 H::Float32 = 1.0         # measurement matrix (1x1) ; H = [1] since there is a direct measurement of the state
 Q::Float32 = 0.1         # var(q)
-R::Float32 = 0.5        # var(w) or var(measurements)
-x_init::Float32 = 1.0   # init est
+R::Float32 = 0.5         # var(w) or var(measurements)
+x_init::Float32 = 1.0    # init est
 p_init::Float32 = 1.0    # init cov(xₜ₋₁)
 
 
@@ -75,7 +75,7 @@ for z ∈ measurements[2:end]
         R
     )
 
-    push!(estimates, get_state(mu)[1]) # y1
+    push!(estimates, get_state(mu)[1])
 end
 end ## let ... end 
 

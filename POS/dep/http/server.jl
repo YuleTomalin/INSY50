@@ -15,11 +15,10 @@ using Oxygen, HTTP
 #==========#
 
 # TODO: [ADMIN PAGE] ask admin what to name CSV files
-#     : automated zip extraction (Optional)
 #     : Find a way to automate finding of csv files
-#     : Test if all files work
+#     : Test if all functions work both in local and web backend
 
-@post "/request" function(req::HTTP.Request)
+@post "/request/pdf" function(req::HTTP.Request)
     data = json(req)
     #=
     Put processing data here
