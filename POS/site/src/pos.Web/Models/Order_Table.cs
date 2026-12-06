@@ -26,7 +26,7 @@ namespace pos.Web.Models
 
         public OrderTable(
             string order_ID,
-            int order_Name,
+            string order_Name,
             int transTotAmt,
             DateTimeOffset client_Trans_Time,
             DateTimeOffset server_Trans_Time,
