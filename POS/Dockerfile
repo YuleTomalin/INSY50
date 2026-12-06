@@ -5,7 +5,9 @@ WORKDIR /app
 
 COPY site/ ./site/
 
-RUN dotnet publish ./site/ -c Release -o /publish
+RUN dotnet publish ./site/src/pos.Web/pos.Web.csproj \
+    -c Release \
+    -o /publish
 
 # Runtime environment
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
