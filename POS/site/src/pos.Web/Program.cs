@@ -5,11 +5,10 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllersWithViews();
 
 // Change the connection string to actual database connection string
-builder.Services.AddDbContext<Model.PoS>(options =>
-{
-    options.UseSqlServer("Server=LAPTOP-M6QCUNPN\\LOCALDB#2A045F8E\\SQLEXPRESS01;Database=INSYDB;Trusted_Connection=true;");
-    // Change Server="..." to Host Server
-}
+builder.Services.AddDbContext<ApplicationDbContext>(options =>
+    options.UseNpgsql(
+        builder.Configuration.GetConnectionString("DefaultConnection")
+    ));
 
 var app = builder.Build();
 
