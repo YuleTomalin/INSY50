@@ -40,4 +40,4 @@ RUN julia --project=/app/dep \
 
 ENV ASPNETCORE_URLS=http://+:${PORT:-10000}
 
-ENTRYPOINT ["dotnet", "site.dll"]
+ENTRYPOINT ["dotnet", "pos.Web.dll"]
