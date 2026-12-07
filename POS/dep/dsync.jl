@@ -1,57 +1,40 @@
 """
     Written by: yuto
-    Created At: 2026年(令和8)10月25日
     Description: Desynchronization checker for GAIA. Given the client state and server state per transaction step.
 """
-
 module desMod
-# Using
-using Printf
 
-# Includes
-include("fh.jl")
-include("kalmf.jl")
-
-# Functions
-using .fhMod
-using .kfMod
-export sdi
-
-
-#==========#
+export sdi, sdi_causal
 
 """
-    sdi(Boolean, Boolean)
-    ...
-    The desynchronization checker, it checks whether Sᵢ and Sₛ are not in-sync. It outputs
-    an Int vector containing the values "1" when the two are mismatched. Otherwise, "0".
+    sdi(ClientState, ServerState) -> Vector{Int}
 
-    Condition: Let Sᵢ(t) and Sₛ(t) be Client State at time t and Server State at time t.
-               Let the State Divergence Indicator (SDI) function, D(t), be the function 
-               that acts on Sᵢ and Sₛ at time t. Then, D(t) = 1[Sᵢ(t) ≠ Sₛ(t)].
+State Divergence Indicator, D(t) = 1[Ĉ(t) ≠ Ŝ(t)]  (exclusive OR).
 
-    Logic:
-               (p ⟹ ¬p) && q:
+     Ĉ | Ŝ | D
+     1 | 1 | 0
+     0 | 0 | 0
+     1 | 0 | 1
+     0 | 1 | 1
 
-               p | q | p ⟹ ¬p | (p ⟹ ¬p) && q
-               1 | 1 |    0    |       0
-               1 | 0 |    0    |       0
-               0 | 1 |    1    |       1
-               0 | 0 |    1    |       0
-
-    Interpretation: With this logic, sdi(1, 0) = [0] could be interpreted as "the transaction was
-                    not yet completed, and the server is still processing the transaction."
-
-                    Another one is, sdi(0, 1) = [1] could be interpreted as "the client haven't
-                    even started the transaction and the server already finished logging the data."
-
-    Example:
-    @Transaction 45, the system recorded finished client-side (1) and unfinished server-side (0). 
-    Then, sdi(Sᵢ(45), Sₛ(45)) = [0].
-    ...
+This now matches the written definition. (The old code computed ¬Ĉ ∧ Ŝ, which ignores the
+case Ĉ=1, Ŝ=0 and therefore contradicted the definition.)
 """
-function sdi(ClientState::Vector{Bool}, ServerState::Vector{Bool})
-    return Int.(.!ClientState .& ServerState) # quicker than other methods
+function sdi(ClientState::AbstractVector{Bool}, ServerState::AbstractVector{Bool})
+    length(ClientState) == length(ServerState) || error("State vectors must have the same length.")
+    return Int.(xor.(ClientState, ServerState))
+end
+
+"""
+    sdi_causal(ClientState, ServerState)
+
+Alternative (NOT the default): only the causally impossible case is divergent, the server finished (Ŝ=1)
+while the client has not (Ĉ=0). Ĉ=1, Ŝ=0 is treated as "server still processing". This is the old behaviour
+(¬Ĉ ∧ Ŝ), kept only for comparison.
+"""
+function sdi_causal(ClientState::AbstractVector{Bool}, ServerState::AbstractVector{Bool})
+    length(ClientState) == length(ServerState) || error("State vectors must have the same length.")
+    return Int.((.!ClientState) .& ServerState)
 end
 
 end
