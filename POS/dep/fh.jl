@@ -35,7 +35,7 @@ function get_fn_fd_web(filename::String, filedir::String)
 end
 
 # TODO: from site, add a choice on ADMIN PANEL/PAGE where the admin could type the directory and will be used in here + title of CSV file"
-filename::String = "transactions_2000_states.csv"
+filename::String = "transactions_4000_states.csv"
 
 __InpCSVDIR = joinpath(@__DIR__, "..", "res/data")
 global dir = joinpath(__InpCSVDIR, filename)

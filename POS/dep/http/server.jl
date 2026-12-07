@@ -6,25 +6,36 @@
 
 module servMod
 
-# Using
+# Dependencies
 using Oxygen, HTTP
-
-# Functions
-# import the pl functions and modify if necessary
 
 #==========#
 
-# TODO: [ADMIN PAGE] ask admin what to name CSV files
-#     : Find a way to automate finding of csv files
-#     : Test if all functions work both in local and web backend
+@post "/request" function(req::HTTP.Request)
 
-@post "/request/pdf" function(req::HTTP.Request)
+    # Deserialize incoming JSON
     data = json(req)
-    #=
-    Put processing data here
-    =#
 
-    return #processing data function with processing data
+    # Temporary response for testing communication
+    return Dict(
+        "status" => "success",
+        "message" => "Julia received the request.",
+        "received_data" => data
+    )
+
 end
 
-end # mod end
+@get "/health" function()
+    return Dict(
+        "status" => "healthy",
+        "service" => "GAIA Julia API"
+    )
+end
+
+# Start Julia HTTP server
+function start_server()
+    println("Starting GAIA Julia API...")
+    serve(host="127.0.0.1", port=5050)
+end
+
+end
