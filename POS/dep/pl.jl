@@ -26,11 +26,17 @@ export plotStdInnov
 #TODO: finish zooming on site
 
 
-# 1D Vectors for Cstate and Sstate
-cst = getClientState(df)
-sst = getServerState(df)
+onezeroarr = []
 
-onezeroarr = sdi(cst, sst) # => Array of 1s and 0s
+function processData(df)
+    # 1D Vectors for Cstate and Sstate
+    cst = getClientState(df)
+    sst = getServerState(df)
+
+    onezeroarr = sdi(cst, sst)
+
+    return onezeroarr # => Array of 1s and 0s
+end
 
 
 """
@@ -199,7 +205,7 @@ end
 
 # TODO: Calling (REQUEST FROM SITE, SEND PDF TO SITE)
 #plotStdInnov(getSteps(df), std_innov, onezeroarr, "Transaction Steps", true, __SDirPDF, 2, 500)
-cif(getSteps(df), std_innov, onezeroarr, TransCond, true, __DesDirPDF, 2, 500)
+#cif(getSteps(df), std_innov, onezeroarr, TransCond, true, __DesDirPDF, 2, 500)
 
 
 end # module
