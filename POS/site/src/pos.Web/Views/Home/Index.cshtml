@@ -388,13 +388,88 @@ modalMethodButtons.forEach(btn => {
     });
 });
 
+// ================= GAIA timing instrumentation =================
+// T_C is read on the browser clock, then corrected onto the server clock using an NTP-style handshake.
+const CLIENT_TIMEOUT_MS = 5000;   // after this the POS screen considers the order "not done" (S_client = 0)
+let clockOffsetMs = 0;            // estimated (server - client), ms
+let clockSyncRttMs = 0;           // round trip of the best sample; offset error <= rtt/2
+
+async function syncClock(samples = 8) {
+    let best = null;
+    for (let i = 0; i < samples; i++) {
+        const t0 = Date.now();
+        const p0 = performance.now();
+        try {
+            const res = await fetch('/api/time', { cache: 'no-store' });
+            const serverMs = (await res.json()).serverUtcMs;
+            const rtt = performance.now() - p0;
+            const offset = serverMs - (t0 + rtt / 2);     // server time minus client midpoint
+            if (!best || rtt < best.rtt) best = { rtt, offset };  // smallest RTT = least asymmetry error
+        } catch (e) { /* ignore a failed sample */ }
+    }
+    if (best) { clockOffsetMs = best.offset; clockSyncRttMs = best.rtt; }
+}
+syncClock();
+setInterval(syncClock, 5 * 60 * 1000);   // re-sync to limit clock drift
+
+function newOrderId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+        const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+}
+
+function currentTotal() {
+    return cart.reduce((s, i) => s + i.price * i.qty, 0) * 1.12;
+}
+
+const finalizeBtn = document.getElementById('finalize-payment-btn');
+
 // Complete Order
-document.getElementById('finalize-payment-btn').addEventListener('click', () => {
-    alert(`Order completed successfully via ${selectedPaymentMethod}! No way bro actually paid for nothing :D`);
-    
-    // Clear cart
-    cart = [];
-    renderCart();
-    paymentModal.classList.add('hidden');
+finalizeBtn.addEventListener('click', async () => {
+    if (cart.length === 0 || finalizeBtn.disabled) return;
+    finalizeBtn.disabled = true;
+
+    const payload = {
+        clientOrderId: newOrderId(),
+        total: Math.round(currentTotal() * 100) / 100,
+        clientStartMs: Date.now(),            // T_C: the moment the button was pressed
+        clockOffsetMs: clockOffsetMs,
+        clockSyncRttMs: clockSyncRttMs
+    };
+    const p0 = performance.now();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), CLIENT_TIMEOUT_MS);
+
+    let clientDone = false, rttMs = null;
+    try {
+        const res = await fetch('/api/orders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: ctrl.signal
+        });
+        clientDone = res.ok;                  // S_client = done only if the server's answer arrived in time
+        rttMs = performance.now() - p0;
+    } catch (e) { clientDone = false; }
+    clearTimeout(timer);
+
+    // Report what the screen believes (S_client). keepalive lets it survive page navigation.
+    fetch('/api/orders/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, clientDone: clientDone, rttMs: rttMs }),
+        keepalive: true
+    }).catch(() => {});
+
+    if (clientDone) {
+        alert(`Order completed successfully via ${selectedPaymentMethod}!`);
+        cart = [];
+        renderCart();
+        paymentModal.classList.add('hidden');
+    } else {
+        alert('The server did not confirm the order in time. Please check before re-entering it.');
+    }
+    finalizeBtn.disabled = false;
 });
 </script>
