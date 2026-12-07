@@ -95,7 +95,7 @@ function plotSDI(steps::Vector{Int32}, SDI::Vector{Int64}, toPdf::Bool, dirPdf::
 
     gr()
 
-    scatter!(p, steps[lowerBound:upperBound], SDI[lowerBound:upperBound], label = "SDI", mc = :red, ms = 2)
+    p = scatter(steps[lowerBound:upperBound], SDI[lowerBound:upperBound], label = "SDI", mc = :red, ms = 2)
 
     if toPdf == true
         Plots.pdf(p, dirPdf)
@@ -111,7 +111,7 @@ end
     NORMAL
     LATENCY_ANOMALY
     STATE_DESYNC
-    LATENCY_DESYNC
+    LATENCY_ASSOCIATED_DESYNC
 end
 
 """
