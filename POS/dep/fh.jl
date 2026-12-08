@@ -6,13 +6,14 @@ module fhMod
 
 using CSV, DataFrames, Dates
 
-export getClientTime, getServerTime, getLatency, getCSV, getSteps
+export getClientTime, getServerTime, getLatency, getCSV, getSteps, getDateTimes
 export getClientState, getServerState
 export DATA_DIR, OUT_DIR
 
 # Directories (resolved relative to this file, so they work from any working directory / in Docker)
-const DATA_DIR = normpath(joinpath(@__DIR__, "..", "res", "data"))
-const OUT_DIR  = normpath(joinpath(@__DIR__, "..", "res"))
+# Both can be overridden with environment variables (the Docker image sets them; the C# site reads the same ones).
+const DATA_DIR = normpath(get(ENV, "GAIA_DATA_DIR", joinpath(@__DIR__, "..", "res", "data")))
+const OUT_DIR  = normpath(get(ENV, "GAIA_OUT_DIR",  joinpath(@__DIR__, "..", "res")))
 
 # Seconds since midnight (SS.sss) from a Time/DateTime column
 _secs(col) = Float64.(Dates.value.(Hour.(col))) .* 3600 .+
@@ -45,16 +46,15 @@ function getLatency(df::DataFrame)
     return d
 end
 
-"Seventh column (ClientDone) as a Bool vector."
-getClientState(df::DataFrame) = Bool.(df[:, 7])
+const _DATE_FORMATS = (dateformat"yyyy-mm-dd", dateformat"m/d/yyyy", dateformat"yyyy/mm/dd", dateformat"dd-mm-yyyy")
 
-"Eighth column (ServerDone) as a Bool vector."
-getServerState(df::DataFrame) = Bool.(df[:, 8])
-
-"Sixth column (Step) as an Int32 vector."
-getSteps(df::DataFrame) = Int32.(df[:, 6])
-
-"Read a CSV into a DataFrame."
-getCSV(path::AbstractString) = CSV.read(path, DataFrame)
-
-end
+# Accepts a Date, a DateTime, or a string in one of the common formats.
+function _todate(x)
+    x isa Date && return x
+    x isa DateTime && return Date(x)
+    str = strip(string(x))
+    for f in _DATE_FORMATS
+        try
+            return Date(str, f)
+        catch
+        end

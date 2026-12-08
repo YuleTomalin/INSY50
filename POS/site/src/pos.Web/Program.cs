@@ -8,6 +8,13 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 builder.Services.AddControllersWithViews();
 
+// Julia analysis service (runs in the same container, loopback only)
+builder.Services.AddHttpClient("julia", client =>
+{
+    client.BaseAddress = new Uri(builder.Configuration["GAIA_JULIA_URL"] ?? "http://127.0.0.1:5050");
+    client.Timeout = TimeSpan.FromMinutes(3);
+});
+
 // Admin authentication (cookie). Credentials: Admin__Username / Admin__Password environment variables.
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(o =>

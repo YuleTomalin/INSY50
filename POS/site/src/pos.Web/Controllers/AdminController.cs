@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using pos.Web.Models;
+using pos.Web.Services;
 
 namespace pos.Web.Controllers
 {
@@ -58,32 +59,9 @@ namespace pos.Web.Controllers
         [HttpGet]
         public async Task<IActionResult> ExportCsv(int minAgeSeconds = 30)
         {
-            var cutoff = DateTimeOffset.UtcNow.AddSeconds(-Math.Max(0, minAgeSeconds));
-            var rows = await _db.Transactions
-                .Where(t => t.ServerDoneUtc != null && t.ClientStartUtc != null && t.CreatedUtc <= cutoff)
-                .OrderBy(t => t.ClientStartUtc)
-                .ToListAsync();
-
-            var inv = CultureInfo.InvariantCulture;
-            var sb = new StringBuilder("ID,TransTotAmt,ClientTransTime,ServerTransTime,Date,Step,ClientDone,ServerDone\n");
-            int step = 0;
-            foreach (var r in rows)
-            {
-                step++;
-                var c = r.ClientStartUtc!.Value.UtcDateTime;
-                var s = r.ServerDoneUtc!.Value.UtcDateTime;
-                sb.Append(r.Id).Append(',')
-                  .Append(r.TransTotAmt.ToString("0.00", inv)).Append(',')
-                  .Append(c.ToString("HH:mm:ss.fff", inv)).Append(',')
-                  .Append(s.ToString("HH:mm:ss.fff", inv)).Append(',')
-                  .Append(c.ToString("yyyy-MM-dd", inv)).Append(',')
-                  .Append(step).Append(',')
-                  .Append(r.ClientDone ? "true" : "false").Append(',')
-                  .Append(r.ServerDone ? "true" : "false").Append('\n');
-            }
-
+            var rows = await TransactionCsv.QueryAsync(_db, minAgeSeconds);
             var name = $"transactions_{DateTime.UtcNow:yyyyMMdd_HHmm}.csv";
-            return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", name);
+            return File(Encoding.UTF8.GetBytes(TransactionCsv.Build(rows)), "text/csv", name);
         }
 
         // POST: /Admin/UploadFile

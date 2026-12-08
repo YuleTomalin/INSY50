@@ -40,6 +40,14 @@ COPY dep/ /app/dep/
 RUN julia --project=/app/dep \
     -e 'using Pkg; Pkg.instantiate()'
 
+# Where analysis CSV files and generated charts live (outside wwwroot, so never public).
+# NOTE: on Render's free tier this disk is wiped on every deploy/restart; attach a persistent disk to keep files.
+ENV GAIA_DATA_DIR=/app/data
+ENV GAIA_OUT_DIR=/app/out
+
+COPY start.sh /app/start.sh
+RUN sed -i 's/\r$//' /app/start.sh && chmod +x /app/start.sh
+
 ENV ASPNETCORE_URLS=http://+:${PORT:-10000}
 
-ENTRYPOINT ["dotnet", "pos.Web.dll"]
+ENTRYPOINT ["/app/start.sh"]
