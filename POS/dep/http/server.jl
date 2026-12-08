@@ -46,14 +46,14 @@ end
 end
 
 function start_server()
-    println("Warming up (first plot compiles; this may take a while) ...")
+    println("Warming up (first plot compiles; this takes a while) ...")
     try
         Base.invokelatest(Main.warm_up)
         println("Warm-up done.")
     catch e
         @warn "warm-up failed" exception=(e, catch_backtrace())
     end
-    println("Starting GAIA Julia API on Local: 127.0.0.1:5050 ...")
+    println("Starting GAIA Julia API on 127.0.0.1:5050 ...")
     serve(host="127.0.0.1", port=5050)   # loopback only: reachable by the C# app in the same container, not the internet
 end
 
