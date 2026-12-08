@@ -25,20 +25,25 @@ First, we need to identify when does latency come about at the start of the tran
 **Usage** 
 -
 
-At this current moment, the web application is still under development and no available *Release* versions have been published as of late. Therefore no usage instructions will be provided at the moment. 
+At this current moment, the web application is still under development and no available *Release* versions have been published as of late. Therefore no usage instructions will be provided at the moment. Also this is a school project, so no major releases will be done in the near future.
 ;)
 
 
 **Notice**
 -
 
-This program is built in assistance of a GenAI but it did not contribute directly, and no part of the program/webapp uses any GenAI of sort as part of the system or the features thereof.
+This program is built in assistance of a Generatative AI, but no part of the program/webapp uses any Generatative AI of sort as part of the system or the features thereof.
 
 **Made with :heart: by**
 -
 
 - [@Yuto](https://github.com/YuleTomalin) (Head Developer, Repository Manager)
-- [@Juuri-hue](https://github.com/Juuri-hue)
+- [@Juuri-hue](https://github.com/Juuri-hue) (Website)
+- [@Benzot023](https://github.com/Benzot023) (Database)
+- [@saijax](https://github.com/someoneyknow) (Website)
+- Ishikawa Maki (Logo)
+- ...
+
 
 **License**
 -
