@@ -39,15 +39,29 @@ public class AnalysisController : Controller
     [HttpGet]
     public async Task<IActionResult> Index() => View(await BuildModel(new AnalysisRequest()));
 
-    // POST /Analysis/Run : ask Julia to analyse the chosen file
-    [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Run(AnalysisRequest form)
+    // POST /Analysis/Run
+    // Either a CSV picked on the admin's own computer (csvFile: uploaded to the library first)
+    // or a file already in the library (form.File). An uploaded file wins if both are present.
+    [HttpPost, ValidateAntiForgeryToken, RequestSizeLimit(MaxCsvBytes)]
+    public async Task<IActionResult> Run(AnalysisRequest form, IFormFile? csvFile)
     {
+        if (csvFile != null && csvFile.Length > 0)
+        {
+            var (saved, error) = await SaveCsvAsync(csvFile);
+            if (saved == null)
+            {
+                var failed = await BuildModel(form);
+                failed.Error = error;
+                return View("Index", failed);
+            }
+            form.File = saved;
+        }
+
         var model = await BuildModel(form);
 
         if (SafeCsvPath(form.File) == null)
         {
-            model.Error = "Please choose a CSV file from the list.";
+            model.Error = "Choose a CSV file from your computer (or pick one already on the server).";
             return View("Index", model);
         }
 
@@ -88,15 +102,13 @@ public class AnalysisController : Controller
         return View("Index", model);
     }
 
-    // POST /Analysis/Upload : add a CSV to the library
-    [HttpPost, ValidateAntiForgeryToken, RequestSizeLimit(MaxCsvBytes)]
-    public async Task<IActionResult> Upload(IFormFile? csvFile)
+    /// <summary>Validates an uploaded CSV and stores it in the library. Returns (savedName, null) or (null, errorMessage).</summary>
+    private async Task<(string? name, string? error)> SaveCsvAsync(IFormFile csvFile)
     {
-        if (csvFile == null || csvFile.Length == 0) { TempData["Error"] = "Choose a CSV file first."; return RedirectToAction(nameof(Index)); }
-        if (csvFile.Length > MaxCsvBytes) { TempData["Error"] = "File is larger than 50 MB."; return RedirectToAction(nameof(Index)); }
+        if (csvFile.Length > MaxCsvBytes) return (null, "File is larger than 50 MB.");
 
         var name = Regex.Replace(Path.GetFileName(csvFile.FileName), @"[^A-Za-z0-9._-]", "_");
-        if (!name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) { TempData["Error"] = "Only .csv files are accepted."; return RedirectToAction(nameof(Index)); }
+        if (!name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) return (null, "Only .csv files are accepted.");
 
         // Cheap sanity check: the Julia side reads columns by position, so the header must look right.
         using (var reader = new StreamReader(csvFile.OpenReadStream()))
@@ -105,12 +117,10 @@ public class AnalysisController : Controller
             if (header.Split(',').Length < 8 ||
                 !header.Contains("ClientTransTime", StringComparison.OrdinalIgnoreCase) ||
                 !header.Contains("ServerTransTime", StringComparison.OrdinalIgnoreCase))
-            {
-                TempData["Error"] = "Header not recognised. Expected: " + TransactionCsv.Header;
-                return RedirectToAction(nameof(Index));
-            }
+                return (null, "Header not recognised. Expected: " + TransactionCsv.Header);
         }
 
+        // never overwrite an existing file
         var target = Path.Combine(_dataDir, name);
         if (System.IO.File.Exists(target))
             target = Path.Combine(_dataDir, $"{Path.GetFileNameWithoutExtension(name)}_{DateTime.UtcNow:yyyyMMddHHmmss}.csv");
@@ -118,8 +128,7 @@ public class AnalysisController : Controller
         await using (var fs = new FileStream(target, FileMode.CreateNew))
             await csvFile.CopyToAsync(fs);
 
-        TempData["Success"] = $"Uploaded {Path.GetFileName(target)}.";
-        return RedirectToAction(nameof(Index));
+        return (Path.GetFileName(target), null);
     }
 
     // POST /Analysis/SaveExport : write the live transaction log into the library
