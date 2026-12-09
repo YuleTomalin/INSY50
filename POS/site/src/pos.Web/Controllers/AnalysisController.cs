@@ -39,7 +39,7 @@ public class AnalysisController : Controller
         _cfg = cfg;
         _log = log;
         // Julia is stopped if it grows past this (MB), so it cannot take the whole container down. 0 = no limit.
-        _maxJuliaBytes = (long.TryParse(cfg["GAIA_JULIA_MAX_MB"], out var mb) ? mb : 0) * 1024 * 1024;
+        _maxJuliaBytes = (long.TryParse(cfg["GAIA_JULIA_MAX_MB"], out var mb) ? mb : 1200) * 1024 * 1024;
         _serverMode = string.Equals(cfg["GAIA_JULIA_MODE"], "server", StringComparison.OrdinalIgnoreCase);
         _depDir = Path.GetFullPath(cfg["GAIA_DEP_DIR"] ?? Path.Combine(env.ContentRootPath, "..", "..", "..", "dep"));
         // Same variable the Julia side reads. Fallback for local runs: <repo>/POS/res/data

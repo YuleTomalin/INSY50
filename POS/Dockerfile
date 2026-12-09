@@ -42,7 +42,7 @@ RUN julia --project=/app/dep \
 
 # Where analysis CSV files live (outside wwwroot, so never public).
 # NOTE: on Render's free tier this disk is wiped on every deploy/restart; attach a persistent disk to keep files.
-ENV GAIA_DATA_DIR=/app/data
+ENV GAIA_DATA_DIR=/tmp/data
 ENV GAIA_DEP_DIR=/app/dep
 
 # Keep .NET lean inside a small container (512 MB total is shared with Julia):

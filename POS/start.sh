@@ -4,7 +4,7 @@
 mkdir -p "$GAIA_DATA_DIR"
 
 # Bind to whatever port the host provides at RUNTIME (Render, Vercel, ...). Default 10000 (Render's default).
-export ASPNETCORE_URLS="http://0.0.0.0:${PORT:-10000}"
+export ASPNETCORE_URLS="http://0.0.0.0:${PORT:-8080}"
 
 if [ "${GAIA_JULIA_MODE:-process}" = "server" ]; then
   julia --project=/app/dep --threads=1 --heap-size-hint=200M /app/dep/main.jl serve &
