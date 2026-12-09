@@ -26,15 +26,20 @@ public class AnalysisController : Controller
     private static readonly SemaphoreSlim JuliaLock = new(1, 1); // never two Julia processes at once (memory)
 
     private readonly IConfiguration _cfg;
+    private readonly ILogger<AnalysisController> _log;
+    private readonly long _maxJuliaBytes;
     private readonly string _dataDir;
     private readonly string _depDir;
     private readonly bool _serverMode;
 
-    public AnalysisController(IConfiguration cfg, IWebHostEnvironment env, IHttpClientFactory http, PoS db)
+    public AnalysisController(IConfiguration cfg, IWebHostEnvironment env, IHttpClientFactory http, PoS db, ILogger<AnalysisController> log)
     {
         _http = http;
         _db = db;
         _cfg = cfg;
+        _log = log;
+        // Julia is stopped if it grows past this (MB), so it cannot take the whole container down. 0 = no limit.
+        _maxJuliaBytes = (long.TryParse(cfg["GAIA_JULIA_MAX_MB"], out var mb) ? mb : 340) * 1024 * 1024;
         _serverMode = string.Equals(cfg["GAIA_JULIA_MODE"], "server", StringComparison.OrdinalIgnoreCase);
         _depDir = Path.GetFullPath(cfg["GAIA_DEP_DIR"] ?? Path.Combine(env.ContentRootPath, "..", "..", "..", "dep"));
         // Same variable the Julia side reads. Fallback for local runs: <repo>/POS/res/data
@@ -140,22 +145,64 @@ public class AnalysisController : Controller
             psi.ArgumentList.Add(Path.Combine(_depDir, "main.jl"));
             psi.ArgumentList.Add("run");
 
+            var started = DateTime.UtcNow;
             using var proc = Process.Start(psi) ?? throw new Win32Exception("Julia did not start");
             await proc.StandardInput.WriteAsync(JsonSerializer.Serialize(payload));
             proc.StandardInput.Close();
 
             var stdout = proc.StandardOutput.ReadToEndAsync();
             var stderr = proc.StandardError.ReadToEndAsync();   // drained so Julia never blocks on a full pipe
+
+            // Watch Julia's memory (resident set). If it passes the limit, stop it: a clean error here is far
+            // better than the host killing the whole container (which shows up as HTTP 502).
+            long peak = 0;
+            var overLimit = false;
+            var monitor = Task.Run(async () =>
+            {
+                while (true)
+                {
+                    try
+                    {
+                        if (proc.HasExited) break;
+                        proc.Refresh();
+                        var ws = proc.WorkingSet64;
+                        if (ws > peak) peak = ws;
+                        if (_maxJuliaBytes > 0 && ws > _maxJuliaBytes)
+                        {
+                            overLimit = true;
+                            try { proc.Kill(true); } catch { }
+                            break;
+                        }
+                    }
+                    catch { break; }
+                    await Task.Delay(50);
+                }
+            });
+
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             try { await proc.WaitForExitAsync(cts.Token); }
             catch (OperationCanceledException)
             {
                 try { proc.Kill(true); } catch { }
+                _log.LogWarning("Julia analysis timed out after 3 minutes (peak {Peak} MB)", peak / 1048576);
                 throw new TaskCanceledException();
             }
+            await monitor;
 
+            var err = await stderr;
             var lines = (await stdout).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            _ = await stderr;
+            _log.LogInformation("Julia analysis: exit {Exit}, {Secs:0.0}s, Julia peak {Peak} MB, site process {Site} MB, limit {Limit} MB",
+                overLimit ? -1 : proc.ExitCode, (DateTime.UtcNow - started).TotalSeconds,
+                peak / 1048576, Environment.WorkingSet / 1048576, _maxJuliaBytes / 1048576);
+
+            if (overLimit)
+                return (false, JsonSerializer.Serialize(new { error =
+                    $"The analysis needed more than {_maxJuliaBytes / 1048576} MB of memory, which this server cannot spare. " +
+                    "Try again, or run it on a larger instance (GAIA_JULIA_MAX_MB raises the limit)." }));
+
+            if (proc.ExitCode != 0 && err.Length > 0)
+                _log.LogWarning("Julia stderr: {Err}", err.Length > 2000 ? err[^2000..] : err);
+
             return (proc.ExitCode == 0, lines.LastOrDefault() ?? "");
         }
         finally { JuliaLock.Release(); }
