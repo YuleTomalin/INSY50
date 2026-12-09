@@ -38,16 +38,24 @@ COPY dep/ /app/dep/
 
 # Install Julia dependencies
 RUN julia --project=/app/dep \
-    -e 'using Pkg; Pkg.instantiate()'
+    -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
 
-# Where analysis CSV files and generated charts live (outside wwwroot, so never public).
+# Where analysis CSV files live (outside wwwroot, so never public).
 # NOTE: on Render's free tier this disk is wiped on every deploy/restart; attach a persistent disk to keep files.
 ENV GAIA_DATA_DIR=/app/data
-ENV GAIA_OUT_DIR=/app/out
+ENV GAIA_DEP_DIR=/app/dep
+
+# Keep .NET lean inside a small container (512 MB total is shared with Julia):
+# no background GC threads/heaps, and collect more eagerly.
+ENV DOTNET_gcConcurrent=0
+ENV DOTNET_GCConserveMemory=7
+ENV DOTNET_TieredPGO=0
+# small young-generation budget (16 MB): the default can grow to tens of MB per allocation burst
+ENV DOTNET_GCgen0MaxBudget=0x1000000
 
 COPY start.sh /app/start.sh
 RUN sed -i 's/\r$//' /app/start.sh && chmod +x /app/start.sh
 
-ENV ASPNETCORE_URLS=http://+:${PORT:-10000}
+# (the listening port is set at runtime in start.sh from $PORT)
 
 ENTRYPOINT ["/app/start.sh"]

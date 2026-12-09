@@ -37,8 +37,9 @@
             <p class="text-xs text-gray-500">Choose a CSV from your computer, pick what to chart, and run the Julia analysis.</p>
             <p class="text-xs mt-2">
                 Julia service:
-                @if (Model.JuliaOnline) { <span class="font-semibold text-emerald-700">● online</span> }
-                else { <span class="font-semibold text-red-600">● offline</span> }
+                @if (!Model.JuliaOnline) { <span class="font-semibold text-red-600">● not found</span> }
+                else if (Model.JuliaMode == "process") { <span class="font-semibold text-emerald-700">● starts on demand</span> }
+                else { <span class="font-semibold text-emerald-700">● online</span> }
                 <a asp-controller="Admin" asp-action="Index" class="float-right text-gray-500 hover:underline">← Admin panel</a>
             </p>
         </div>
@@ -125,7 +126,7 @@
                     class="w-full py-2.5 bg-gray-800 hover:bg-gray-700 text-white font-bold text-xs rounded-lg shadow-sm transition active:scale-95 disabled:opacity-50">
                 Run analysis
             </button>
-            <p id="run-note" class="hidden text-xs text-gray-500">Uploading and analysing… the first run after a restart can take a minute.</p>
+            <p id="run-note" class="hidden text-xs text-gray-500">Uploading and analysing… Julia starts for each run, so allow 10–30 seconds.</p>
         </form>
 
         <form asp-controller="Analysis" asp-action="SaveExport" method="post"
@@ -185,27 +186,19 @@
             <div class="bg-white border border-gray-300 rounded-xl p-4">
                 <div class="flex items-center justify-between mb-2">
                     <h3 class="font-bold text-sm text-gray-800">Dashboard</h3>
-                    @if (r.Plots.TryGetValue("dashboard_pdf", out var pdf))
-                    {
-                        <a asp-action="Plot" asp-route-run="@r.RunId" asp-route-name="@pdf" target="_blank"
-                           class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-semibold rounded">Open PDF</a>
-                    }
+                    <span class="text-xs text-gray-400">Drag to zoom · double-click to reset · camera icon saves a PNG</span>
                 </div>
-                @if (r.Plots.TryGetValue("dashboard_png", out var png))
+                @if (r.Downsampled)
                 {
-                    <a asp-action="Plot" asp-route-run="@r.RunId" asp-route-name="@png" target="_blank">
-                        <img src="@Url.Action("Plot", new { run = r.RunId, name = png })" alt="GAIA dashboard" class="w-full h-auto rounded-lg border border-gray-200" />
-                    </a>
+                    <p class="text-xs text-amber-700 mb-2">Showing @r.Shown of @r.NSelected transactions: every flagged transaction plus an even sample of the rest. Counts above use all of them.</p>
                 }
+                <div id="dashboard-chart" class="w-full"></div>
             </div>
 
-            @if (r.Plots.TryGetValue("classes_png", out var cls))
-            {
-                <div class="bg-white border border-gray-300 rounded-xl p-4">
-                    <h3 class="font-bold text-sm text-gray-800 mb-2">Class counts</h3>
-                    <img src="@Url.Action("Plot", new { run = r.RunId, name = cls })" alt="Transactions per class" class="max-w-xl w-full h-auto rounded-lg border border-gray-200" />
-                </div>
-            }
+            <div class="bg-white border border-gray-300 rounded-xl p-4">
+                <h3 class="font-bold text-sm text-gray-800 mb-2">Class counts</h3>
+                <div id="counts-chart" class="w-full max-w-2xl"></div>
+            </div>
         }
     </section>
 </div>
@@ -261,3 +254,83 @@
         document.getElementById('run-note').classList.remove('hidden');
     });
 </script>
+
+@if (r != null && Model.ResultJson != null)
+{
+    <script id="gaia-data" type="application/json">@Html.Raw(Model.ResultJson)</script>
+    <script src="https://cdn.plot.ly/plotly-basic-2.35.2.min.js" charset="utf-8"></script>
+    <script>
+        (function () {
+            const d = JSON.parse(document.getElementById('gaia-data').textContent);
+            const s = d.series, thr = d.threshold;
+            const KEYS = ['NORMAL', 'LATENCY_ANOMALY', 'STATE_DESYNC', 'LATENCY_ASSOCIATED_DESYNC'];
+            const NAMES = ['Normal', 'Latency anomaly', 'State desynchronization', 'Latency-associated desynchronization'];
+            const COLORS = ['#2e8b57', '#ff8c00', '#4169e1', '#dc143c'];
+            const where = (arr, pred) => arr.map((v, i) => pred(v, i) ? i : -1).filter(i => i >= 0);
+            const pick = (arr, idx) => idx.map(i => arr[i]);
+
+            const flagged = where(s.si, v => Math.abs(v) > thr);
+            const t0 = s.t[0], t1 = s.t[s.t.length - 1];
+            const font = { family: 'system-ui, sans-serif', size: 12 };
+
+            // (a) latency + Kalman estimate (y), (b) standardized innovation (y2), (c) SDI (y3), (d) classes (y4); one shared time axis
+            const traces = [
+                { x: s.t, y: s.latency_ms, type: 'scatter', mode: 'lines', name: 'Measured latency (T_S − T_C)',
+                  line: { color: '#9ca3af', width: 1 }, yaxis: 'y', hovertemplate: '%{y:.1f} ms' },
+                { x: s.t, y: s.estimate_ms, type: 'scatter', mode: 'lines', name: 'Kalman estimate',
+                  line: { color: '#2563eb', width: 2 }, yaxis: 'y', hovertemplate: '%{y:.1f} ms' },
+                { x: pick(s.t, flagged), y: pick(s.latency_ms, flagged), type: 'scatter', mode: 'markers',
+                  name: 'Anomalous latency (|r| > ' + thr + ')', marker: { color: '#dc143c', size: 6 }, yaxis: 'y',
+                  hovertemplate: '%{y:.1f} ms' },
+
+                { x: s.t, y: s.si, type: 'scatter', mode: 'lines', name: 'Standardized innovation (r)',
+                  line: { color: '#7e22ce', width: 1 }, yaxis: 'y2', hovertemplate: '%{y:.2f} σ' },
+                { x: [t0, t1], y: [thr, thr], type: 'scatter', mode: 'lines', name: '±' + thr + ' threshold',
+                  line: { color: '#111827', width: 1.2, dash: 'dash' }, yaxis: 'y2', legendgroup: 'thr', hoverinfo: 'skip' },
+                { x: [t0, t1], y: [-thr, -thr], type: 'scatter', mode: 'lines', showlegend: false,
+                  line: { color: '#111827', width: 1.2, dash: 'dash' }, yaxis: 'y2', legendgroup: 'thr', hoverinfo: 'skip' },
+
+                { x: s.t, y: s.sdi, type: 'scatter', mode: 'lines', name: 'State Divergence Indicator D(t)',
+                  line: { color: '#2563eb', width: 1.2, shape: 'hv' }, fill: 'tozeroy', fillcolor: 'rgba(37,99,235,0.2)',
+                  yaxis: 'y3', hovertemplate: '%{y}' },
+            ];
+            KEYS.forEach((key, k) => {
+                const idx = where(s.cls, c => c === k);
+                traces.push({ x: pick(s.t, idx), y: idx.map(() => k), type: 'scatter', mode: 'markers',
+                    name: NAMES[k] + ' (n = ' + (d.counts[key] || 0) + ')',
+                    marker: { color: COLORS[k], size: k === 0 ? 5 : 8, opacity: k === 0 ? 0.5 : 0.95 },
+                    yaxis: 'y4', hoverinfo: 'x' });
+            });
+
+            const title = (text, y) => ({ text: '\x3cb>' + text + '\x3c/b>', xref: 'paper', yref: 'paper', x: 0, y: y,
+                xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 13 } });
+            const layout = {
+                height: 1050, margin: { l: 80, r: 20, t: 150, b: 70 }, font: font, hovermode: 'x unified',
+                legend: { orientation: 'h', x: 0, y: 1.07, yanchor: 'bottom' },
+                xaxis: { type: 'date', title: { text: 'Date and time (UTC)' }, anchor: 'y4', showgrid: true, gridcolor: '#eee' },
+                yaxis:  { domain: [0.745, 1.0],   title: { text: 'Latency (ms)' }, gridcolor: '#eee', zeroline: false },
+                yaxis2: { domain: [0.50, 0.70],   title: { text: 'Innovation (σ)' }, gridcolor: '#eee' },
+                yaxis3: { domain: [0.335, 0.455], tickvals: [0, 1], ticktext: ['Synchronized', 'Divergent'], range: [-0.1, 1.25], gridcolor: '#eee' },
+                yaxis4: { domain: [0, 0.27], tickvals: [0, 1, 2, 3], ticktext: ['Normal', 'Latency', 'Desync', 'Latency + desync'], range: [-0.5, 3.5], gridcolor: '#eee' },
+                annotations: [
+                    title('(a) Transaction latency and Kalman estimate', 1.0),
+                    title('(b) Standardized innovation', 0.705),
+                    title('(c) State divergence', 0.46),
+                    title('(d) Transaction classification', 0.275),
+                ],
+            };
+            const config = { responsive: true, displaylogo: false,
+                toImageButtonOptions: { format: 'png', filename: 'gaia_' + d.file.replace(/\.csv$/i, '') + '_dashboard', width: 1600, height: 1050, scale: 2 } };
+            Plotly.newPlot('dashboard-chart', traces, layout, config);
+
+            const counts = KEYS.map(k => d.counts[k] || 0);
+            Plotly.newPlot('counts-chart', [{ type: 'bar', x: ['Normal', 'Latency anomaly', 'State desync', 'Latency-assoc. desync'],
+                y: counts, marker: { color: COLORS }, text: counts.map(String), textposition: 'outside', cliponaxis: false,
+                hoverinfo: 'skip' }],
+                { height: 380, font: font, margin: { l: 70, r: 20, t: 20, b: 60 }, yaxis: { title: { text: 'Number of transactions' }, gridcolor: '#eee',
+                  range: [0, Math.max(1, ...counts) * 1.15] } },
+                { responsive: true, displaylogo: false,
+                  toImageButtonOptions: { format: 'png', filename: 'gaia_' + d.file.replace(/\.csv$/i, '') + '_counts', scale: 2 } });
+        })();
+    </script>
+}

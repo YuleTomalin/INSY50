@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -10,7 +12,7 @@ namespace pos.Web.Controllers;
 
 /// <summary>
 /// Admin page that lets the admin pick a CSV, choose a range, and ask the Julia service to analyse it.
-/// CSV files live in GAIA_DATA_DIR and charts in GAIA_OUT_DIR/plots (both OUTSIDE wwwroot, so they are never public).
+/// CSV files live in GAIA_DATA_DIR (OUTSIDE wwwroot, so never public). Charts are drawn in the browser from the JSON Julia returns.
 /// </summary>
 [Authorize(Roles = "Admin")]
 public class AnalysisController : Controller
@@ -21,17 +23,23 @@ public class AnalysisController : Controller
 
     private readonly IHttpClientFactory _http;
     private readonly PoS _db;
+    private static readonly SemaphoreSlim JuliaLock = new(1, 1); // never two Julia processes at once (memory)
+
+    private readonly IConfiguration _cfg;
     private readonly string _dataDir;
-    private readonly string _outDir;
+    private readonly string _depDir;
+    private readonly bool _serverMode;
 
     public AnalysisController(IConfiguration cfg, IWebHostEnvironment env, IHttpClientFactory http, PoS db)
     {
         _http = http;
         _db = db;
-        // Same variables the Julia side reads. Fallback for local runs: <repo>/POS/res
-        var fallback = Path.GetFullPath(Path.Combine(env.ContentRootPath, "..", "..", "..", "res"));
-        _dataDir = Path.GetFullPath(cfg["GAIA_DATA_DIR"] ?? Path.Combine(fallback, "data"));
-        _outDir = Path.GetFullPath(cfg["GAIA_OUT_DIR"] ?? fallback);
+        _cfg = cfg;
+        _serverMode = string.Equals(cfg["GAIA_JULIA_MODE"], "server", StringComparison.OrdinalIgnoreCase);
+        _depDir = Path.GetFullPath(cfg["GAIA_DEP_DIR"] ?? Path.Combine(env.ContentRootPath, "..", "..", "..", "dep"));
+        // Same variable the Julia side reads. Fallback for local runs: <repo>/POS/res/data
+        var fallback = Path.GetFullPath(Path.Combine(env.ContentRootPath, "..", "..", "..", "res", "data"));
+        _dataDir = Path.GetFullPath(cfg["GAIA_DATA_DIR"] ?? fallback);
         Directory.CreateDirectory(_dataDir);
     }
 
@@ -76,30 +84,88 @@ public class AnalysisController : Controller
                 to = form.To,
                 threshold = form.Threshold
             };
-            var client = _http.CreateClient("julia");
-            using var resp = await client.PostAsJsonAsync("/analyze", payload);
-            var text = await resp.Content.ReadAsStringAsync();
 
-            if (resp.IsSuccessStatusCode)
+            var (ok, text) = _serverMode ? await CallJuliaServerAsync(payload) : await RunJuliaProcessAsync(payload);
+
+            if (ok)
             {
                 model.Result = JsonSerializer.Deserialize<AnalysisResult>(text, Json);
+                // embedded in a <script type="application/json"> block: make "<" harmless (valid JSON escape)
+                model.ResultJson = text.Replace("<", "\\u003c");
             }
             else
             {
                 string? err = null;
                 try { err = JsonDocument.Parse(text).RootElement.GetProperty("error").GetString(); } catch { }
-                model.Error = "Analysis failed: " + (err ?? $"the analysis service answered {(int)resp.StatusCode}.");
+                model.Error = "Analysis failed: " + (err ?? "the analysis did not return a result.");
             }
         }
         catch (HttpRequestException)
         {
-            model.Error = "The Julia analysis service is not reachable. It may still be starting (the first start takes a minute or two), or it is not running.";
+            model.Error = "The Julia analysis service is not reachable (server mode).";
+        }
+        catch (Win32Exception)
+        {
+            model.Error = "Julia could not be started on this server.";
+        }
+        catch (TimeoutException)
+        {
+            model.Error = "Another analysis is still running. Try again in a moment.";
         }
         catch (TaskCanceledException)
         {
             model.Error = "The analysis took too long and was stopped. Try a smaller file or range.";
         }
         return View("Index", model);
+    }
+
+    // Default mode: start Julia for this one analysis, read the JSON answer from stdout, let it exit.
+    // Julia (and its memory) is gone again afterwards, which is what keeps a 512 MB instance alive.
+    private async Task<(bool ok, string text)> RunJuliaProcessAsync(object payload)
+    {
+        if (!await JuliaLock.WaitAsync(TimeSpan.FromMinutes(1))) throw new TimeoutException();
+        try
+        {
+            var psi = new ProcessStartInfo(_cfg["GAIA_JULIA_BIN"] ?? "julia")
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add("--project=" + _depDir);
+            foreach (var flag in (_cfg["GAIA_JULIA_FLAGS"] ?? "--threads=1 --heap-size-hint=200M")
+                         .Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                psi.ArgumentList.Add(flag);
+            psi.ArgumentList.Add(Path.Combine(_depDir, "main.jl"));
+            psi.ArgumentList.Add("run");
+
+            using var proc = Process.Start(psi) ?? throw new Win32Exception("Julia did not start");
+            await proc.StandardInput.WriteAsync(JsonSerializer.Serialize(payload));
+            proc.StandardInput.Close();
+
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            var stderr = proc.StandardError.ReadToEndAsync();   // drained so Julia never blocks on a full pipe
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            try { await proc.WaitForExitAsync(cts.Token); }
+            catch (OperationCanceledException)
+            {
+                try { proc.Kill(true); } catch { }
+                throw new TaskCanceledException();
+            }
+
+            var lines = (await stdout).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            _ = await stderr;
+            return (proc.ExitCode == 0, lines.LastOrDefault() ?? "");
+        }
+        finally { JuliaLock.Release(); }
+    }
+
+    // Optional mode (GAIA_JULIA_MODE=server): a resident Julia HTTP service. Faster per request, needs far more RAM.
+    private async Task<(bool ok, string text)> CallJuliaServerAsync(object payload)
+    {
+        using var resp = await _http.CreateClient("julia").PostAsJsonAsync("/analyze", payload);
+        return (resp.IsSuccessStatusCode, await resp.Content.ReadAsStringAsync());
     }
 
     /// <summary>Validates an uploaded CSV and stores it in the library. Returns (savedName, null) or (null, errorMessage).</summary>
@@ -165,20 +231,6 @@ public class AnalysisController : Controller
         return path == null ? NotFound() : PhysicalFile(path, "text/csv", file);
     }
 
-    // GET /Analysis/Plot?run=...&name=dashboard.png  (charts are served only through this admin-only action)
-    [HttpGet]
-    public IActionResult Plot(string run, string name)
-    {
-        if (!IsSafe(run) || !IsSafe(name)) return BadRequest();
-        var ext = Path.GetExtension(name).ToLowerInvariant();
-        if (ext != ".png" && ext != ".pdf") return BadRequest();
-
-        var root = Path.GetFullPath(Path.Combine(_outDir, "plots")) + Path.DirectorySeparatorChar;
-        var full = Path.GetFullPath(Path.Combine(_outDir, "plots", run, name));
-        if (!full.StartsWith(root, StringComparison.Ordinal) || !System.IO.File.Exists(full)) return NotFound();
-        return PhysicalFile(full, ext == ".png" ? "image/png" : "application/pdf");
-    }
-
     // ---- helpers ----
     private static bool IsSafe(string? s) => !string.IsNullOrEmpty(s) && !s.Contains("..") && SafeName.IsMatch(s);
 
@@ -202,13 +254,21 @@ public class AnalysisController : Controller
                 .Select(f => new CsvFileInfo { Name = f.Name, SizeBytes = f.Length, ModifiedUtc = f.LastWriteTimeUtc })
                 .ToList()
         };
-        try
+        model.JuliaMode = _serverMode ? "server" : "process";
+        if (!_serverMode)
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            var r = await _http.CreateClient("julia").GetAsync("/health", cts.Token);
-            model.JuliaOnline = r.IsSuccessStatusCode;
+            model.JuliaOnline = Directory.Exists(_depDir);   // nothing is resident: Julia starts per analysis
         }
-        catch { model.JuliaOnline = false; }
+        else
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                var r = await _http.CreateClient("julia").GetAsync("/health", cts.Token);
+                model.JuliaOnline = r.IsSuccessStatusCode;
+            }
+            catch { model.JuliaOnline = false; }
+        }
         return model;
     }
 }

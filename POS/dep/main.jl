@@ -5,29 +5,27 @@
         ID,TransTotAmt,ClientTransTime,ServerTransTime,Date,Step,ClientDone,ServerDone
 
     Usage:
-        julia --project=. main.jl <file.csv> [firstStep lastStep]   # analyse one file
-        julia --project=. main.jl serve                             # start the HTTP API (http/server.jl)
+        julia --project=. main.jl <file.csv> [firstStep lastStep]   # analyse one file, print the summary
+        echo '{"file":"x.csv"}' | julia --project=. main.jl run     # JSON request on stdin, JSON answer on stdout
+                                                                    #   (what the site uses by default: Julia starts per
+                                                                    #   analysis and exits, so it holds no memory in between)
+        julia --project=. main.jl serve                             # resident HTTP API (http/server.jl), needs more RAM
 
-    From Julia:
-        include("main.jl")
-        run_analysis("transactions.csv"; from="2026-12-08 14:00", to="2026-12-08 15:00")
-
-    Pipeline: CSV -> latency (T_S - T_C) -> Kalman filter -> standardized innovation (SI)
+    Pipeline: CSV -> latency (T_s - T_c) -> Kalman filter -> standardized innovation (SI)
               CSV -> client/server state -> State Divergence Indicator (SDI)
               (SI, SDI) -> per-transaction class (normal / latency / desync / latency-associated desync)
-              -> dashboard charts against date and time.
+              -> JSON (summary + chart series). The browser draws the charts.
 """
-
-# Headless plotting (servers / Docker have no display)
-get!(ENV, "GKSwstype", "100")
 
 include("fh.jl")
 include("kalmf.jl")
 include("dsync.jl")
-include("pl.jl")
+include("classify.jl")
 
-using .fhMod, .kfMod, .desMod, .plMod
-using CSV, DataFrames, Dates
+using .fhMod, .kfMod, .desMod, .clsMod
+using Dates, JSON3
+
+const MAX_POINTS = 6000   # charts never receive more than ~this many points (flagged ones are always kept)
 
 # "2026-12-08 14:30", "2026-12-08T14:30", "2026-12-08" ... -> DateTime (nothing / "" -> nothing)
 function _parse_dt(x)
@@ -46,108 +44,138 @@ function _parse_dt(x)
 end
 
 _pct(sorted, p) = sorted[clamp(ceil(Int, p * length(sorted)), 1, length(sorted))]
+_r3(x) = round.(x; digits=3)
 
 """
-    run_analysis(csv; lower, upper, from, to, threshold, Q, R, plots, outdir) -> Dict
+    run_analysis(csv; lower, upper, from, to, threshold, Q, R, max_points) -> Dict
 
 `csv` is a full path or a file name inside the data directory (GAIA_DATA_DIR).
 The filter always runs over the WHOLE file (so it is warmed up); `lower`/`upper` (Step numbers) and
-`from`/`to` (date and time) only choose which transactions are counted and charted. All are optional.
-Charts are written to <outdir>/plots/<run_id>/ as PNG and PDF.
+`from`/`to` (date and time) only choose which transactions are counted and sent for charting. All optional.
+The result is a Dict ready for JSON: summary, counts per class, latency statistics and `series` (parallel arrays).
 """
 function run_analysis(csv::AbstractString; lower=nothing, upper=nothing, from=nothing, to=nothing,
-                      threshold::Real=THRESHOLD, Q::Real=0.1, R::Real=0.5,
-                      plots::Bool=true, outdir::AbstractString=OUT_DIR)
+                      threshold::Real=THRESHOLD, Q::Real=0.1, R::Real=0.5, max_points::Int=MAX_POINTS)
     path = isabspath(csv) ? csv : joinpath(DATA_DIR, csv)
     isfile(path) || error("CSV not found: $(basename(path))")
 
-    df = getCSV(path)
-    size(df, 2) >= 8 || error("Expected 8 columns (ID,TransTotAmt,ClientTransTime,ServerTransTime,Date,Step,ClientDone,ServerDone), found $(size(df, 2)).")
-    nrow(df) >= 2 || error("The file needs at least 2 transactions.")
-
-    # time order: the filter must see transactions chronologically
-    dt = getDateTimes(df)
-    if !issorted(dt)
-        df = df[sortperm(dt), :]
-        dt = getDateTimes(df)
-    end
-
-    steps = Int.(getSteps(df))
-    lat   = getLatency(df)                                    # seconds
-    est, si = run_kalman(lat; Q=Q, R=R)                       # Kalman estimate + standardized innovation
-    sdiv  = sdi(getClientState(df), getServerState(df))       # state divergence
+    tx   = readTransactions(path)                               # chronological
+    est, si = run_kalman(tx.latency; Q=Q, R=R)                  # Kalman estimate + standardized innovation
+    sdiv = sdi(tx.cdone, tx.sdone)                              # state divergence
     conds, _ = classify_all(si, sdiv; threshold=threshold)
 
     # which transactions to report / chart
-    lo = lower === nothing ? minimum(steps) : Int(lower)
-    hi = upper === nothing ? maximum(steps) : Int(upper)
+    lo = lower === nothing ? minimum(tx.steps) : Int(lower)
+    hi = upper === nothing ? maximum(tx.steps) : Int(upper)
     t0, t1 = _parse_dt(from), _parse_dt(to)
-    mask = (steps .>= lo) .& (steps .<= hi)
-    t0 === nothing || (mask .&= dt .>= t0)
-    t1 === nothing || (mask .&= dt .<= t1)
-    any(mask) || error("No transactions match the selected range.")
+    mask = (tx.steps .>= lo) .& (tx.steps .<= hi)
+    t0 === nothing || (mask .&= tx.dt .>= t0)
+    t1 === nothing || (mask .&= tx.dt .<= t1)
+    idx = findall(mask)
+    isempty(idx) && error("No transactions match the selected range.")
 
-    counts  = count_classes(conds[mask])
+    counts  = count_classes(conds[idx])
     verdict = counts[LATENCY_ASSOCIATED_DESYNC] > 0 ? "latency_associated_desync" :
               counts[STATE_DESYNC]              > 0 ? "desync" :
               counts[LATENCY_ANOMALY]           > 0 ? "latency" : "normal"
 
-    lat_ms = sort(lat[mask] .* 1000)
+    lat_ms = sort(tx.latency[idx] .* 1000)
     stats = Dict("mean" => sum(lat_ms) / length(lat_ms), "median" => _pct(lat_ms, 0.5),
                  "p95" => _pct(lat_ms, 0.95), "min" => first(lat_ms), "max" => last(lat_ms))
 
-    run_id = "$(first(splitext(basename(path))))_$(Dates.format(now(UTC), "yyyymmdd-HHMMSS"))"
-    files = Dict{String,String}()
-    if plots
-        dir = joinpath(outdir, "plots", run_id)
-        mkpath(dir)
-        span = "$(Dates.format(minimum(dt[mask]), "yyyy-mm-dd HH:MM:SS")) to $(Dates.format(maximum(dt[mask]), "yyyy-mm-dd HH:MM:SS"))"
-        ttl = "GAIA analysis of $(basename(path)): $(count(mask)) of $(length(dt)) transactions, $span"
-        dash = plot_dashboard(dt[mask], lat[mask], est[mask], si[mask], sdiv[mask], conds[mask];
-                              threshold=threshold, title=ttl)
-        savefig(dash, joinpath(dir, "dashboard.png"))
-        savefig(dash, joinpath(dir, "dashboard.pdf"))
-        savefig(plot_class_counts(counts; title="Transactions per class"), joinpath(dir, "classes.png"))
-        files["dashboard_png"] = "dashboard.png"
-        files["dashboard_pdf"] = "dashboard.pdf"
-        files["classes_png"]   = "classes.png"
+    # thin out very large selections: keep EVERY flagged transaction plus an even sample of the rest
+    keep = idx
+    if length(idx) > max_points
+        stride = cld(length(idx), max_points)
+        keep = [i for (k, i) in enumerate(idx) if conds[i] != NORMAL || (k - 1) % stride == 0]
     end
 
+    series = Dict(
+        "t"           => string.(tx.dt[keep]),                  # ISO strings, UTC as recorded
+        "step"        => tx.steps[keep],
+        "latency_ms"  => _r3(tx.latency[keep] .* 1000),
+        "estimate_ms" => _r3(est[keep] .* 1000),
+        "si"          => _r3(si[keep]),
+        "sdi"         => sdiv[keep],
+        "cls"         => Int.(conds[keep]),
+    )
+
     return Dict{String,Any}(
-        "file" => basename(path), "run_id" => run_id,
-        "n_total" => length(dt), "n_selected" => count(mask),
-        "first_step" => minimum(steps[mask]), "last_step" => maximum(steps[mask]),
-        "from" => string(minimum(dt[mask])), "to" => string(maximum(dt[mask])),
+        "file" => basename(path),
+        "n_total" => length(tx.dt), "n_selected" => length(idx),
+        "shown" => length(keep), "downsampled" => length(keep) < length(idx),
+        "first_step" => minimum(tx.steps[idx]), "last_step" => maximum(tx.steps[idx]),
+        "from" => string(minimum(tx.dt[idx])), "to" => string(maximum(tx.dt[idx])),
         "threshold" => threshold, "verdict" => verdict,
         "counts" => Dict(string(c) => v for (c, v) in counts),
-        "latency_ms" => stats, "plots" => files)
+        "latency_ms" => stats, "series" => series)
 end
 
-# Runs one small analysis so the first real request is not slow (Plots compiles on first use).
+_opt(body, key) = (v = get(body, key, nothing); v === nothing || (v isa AbstractString && isempty(strip(v))) ? nothing : v)
+
+"""
+    handle_request(body) -> (status, Dict)
+
+`body` is the parsed JSON request (same for the `run` command and the HTTP server):
+  {"file":"x.csv", "lower":1, "upper":500, "from":"2026-12-08 14:00", "to":"2026-12-08 15:00", "threshold":3.97}
+Everything except "file" is optional. The file must be a plain .csv name inside the data directory.
+"""
+function handle_request(body)
+    try
+        fname = _opt(body, :file)
+        fname === nothing && return 400, Dict("error" => "missing 'file'")
+        fname = String(fname)
+        (basename(fname) == fname && endswith(lowercase(fname), ".csv")) ||
+            return 400, Dict("error" => "invalid file name")
+        isfile(joinpath(DATA_DIR, fname)) ||
+            return 404, Dict("error" => "file not found in the data directory: $fname")
+
+        lower = _opt(body, :lower);  upper = _opt(body, :upper);  thr = _opt(body, :threshold)
+        result = run_analysis(fname;
+            lower = lower === nothing ? nothing : Int(lower),
+            upper = upper === nothing ? nothing : Int(upper),
+            from  = _opt(body, :from), to = _opt(body, :to),
+            threshold = thr === nothing ? THRESHOLD : Float64(thr))
+        return 200, result
+    catch e
+        @error "analysis failed" exception=(e, catch_backtrace())
+        return 400, Dict("error" => e isa ErrorException ? e.msg : sprint(showerror, e))
+    end
+end
+
+# Runs one small analysis so the first real request does not pay the compilation cost.
 function warm_up()
     mktempdir() do d
-        n = 60
-        base = Time(12, 0, 0)
-        df = DataFrame(
-            ID = 1:n, TransTotAmt = fill(100.0, n),
-            ClientTransTime = [base + Millisecond(1000i) for i in 1:n],
-            ServerTransTime = [base + Millisecond(1000i + 120 + 10 * (i % 7) + (i == 30 ? 900 : 0)) for i in 1:n],
-            Date = fill(Date(2026, 1, 1), n), Step = 1:n,
-            ClientDone = [i != 30 for i in 1:n], ServerDone = fill(true, n))
-        CSV.write(joinpath(d, "warmup.csv"), df)
-        run_analysis(joinpath(d, "warmup.csv"); outdir=d)
+        path = joinpath(d, "warmup.csv")
+        open(path, "w") do io
+            println(io, "ID,TransTotAmt,ClientTransTime,ServerTransTime,Date,Step,ClientDone,ServerDone")
+            for i in 1:60
+                c = Time(12, 0, 0) + Millisecond(1000i)
+                s = c + Millisecond(120 + 10 * (i % 7) + (i == 30 ? 900 : 0))
+                println(io, i, ",100.0,", c, ",", s, ",2026-01-01,", i, ",", i != 30, ",true")
+            end
+        end
+        run_analysis(path)
     end
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     if isempty(ARGS)
-        println("usage: julia main.jl <file.csv> [firstStep lastStep]   |   julia main.jl serve")
+        println("usage: julia main.jl <file.csv> [firstStep lastStep]   |   julia main.jl run (JSON on stdin)   |   julia main.jl serve")
+    elseif ARGS[1] == "run"
+        body = JSON3.read(read(stdin, String))
+        status, res = handle_request(body)
+        println(stdout, JSON3.write(res))      # one line of JSON; the site reads the last line of stdout
+        flush(stdout)
+        exit(status == 200 ? 0 : 1)
     elseif ARGS[1] == "serve"
         include(joinpath(@__DIR__, "http", "server.jl"))
         Base.invokelatest(servMod.start_server)
     else
         lo = length(ARGS) >= 3 ? parse(Int, ARGS[2]) : nothing
         hi = length(ARGS) >= 3 ? parse(Int, ARGS[3]) : nothing
-        println(run_analysis(ARGS[1]; lower=lo, upper=hi))
+        res = run_analysis(ARGS[1]; lower=lo, upper=hi)
+        delete!(res, "series")
+        println(res)
     end
 end
