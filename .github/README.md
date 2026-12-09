@@ -3,7 +3,7 @@
 
 *GAIA* is an open-source web-based POS (Point-of-Sale) system integrated with an algorithm to identify and evaluate system latency and desynchronization. The system is web-based and will be implemented in a webhost service. 
 
-The system is built with both the [Julia](https://julialang.org) programming language for the data analytics and C# with the ASP.NET and MVC for the website. The information system will have the following features:
+The system is built with both the [Julia](https://julialang.org) programming language for the data analytics. The information system will have the following features:
 
 - [x] Client-friendly dashboard for easy integration from common POS systems
 - [x] Latency identifier on Admin Dashboard to evaluate system degredation

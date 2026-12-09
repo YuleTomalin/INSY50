@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GAIA — Restaurant POS & Telemetry</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>GAIA POS</h1>
+      <span class="subtitle">Latency &amp; State Divergence Telemetry</span>
+    </div>
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="pos">POS Terminal</button>
+      <button class="tab-btn" data-tab="kds">Kitchen Display (KDS)</button>
+      <button class="tab-btn" data-tab="telemetry">Live Telemetry Logs</button>
+    </nav>
+    <div class="controls">
+      <label class="desync-toggle" title="Pauses client state sync so you can test SDI D(t) = 1">
+        <input type="checkbox" id="simulate-desync" />
+        <span>Simulate Stale Client (Desync)</span>
+      </label>
+      <button id="btn-sync-probe" class="btn-secondary">Run Sync Probe</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- TAB 1: POS TERMINAL -->
+    <section id="tab-pos" class="tab-panel active">
+      <div class="pos-layout">
+        <div class="card">
+          <h2>Menu</h2>
+          <div id="menu-grid" class="menu-grid"></div>
+        </div>
+
+        <div class="card">
+          <h2>Current Order</h2>
+          <div class="form-row">
+            <label for="table-label">Table / Counter:</label>
+            <input type="text" id="table-label" value="Counter-1" />
+          </div>
+          <ul id="cart-list" class="cart-list"></ul>
+          <div class="cart-footer">
+            <strong>Total: ₱<span id="cart-total">0.00</span></strong>
+            <button id="btn-submit-order" class="btn-primary">Submit Order to Kitchen</button>
+          </div>
+          <div id="pos-feedback" class="feedback"></div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header">
+          <h2>POS Order Tracker (Client View)</h2>
+          <button id="btn-refresh-pos" class="btn-secondary">Force Refresh</button>
+        </div>
+        <div id="pos-orders" class="order-cards"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: KDS -->
+    <section id="tab-kds" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Kitchen Display System (KDS)</h2>
+          <button id="btn-refresh-kds" class="btn-secondary">Refresh Queue</button>
+        </div>
+        <div id="kds-orders" class="order-cards"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LIVE TELEMETRY LOGS -->
+    <section id="tab-telemetry" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Recorded Transaction Logs (z<sub>t</sub> &amp; D(t))</h2>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button id="btn-run-kf" class="btn-primary" style="background:#7c3aed;">Run 1D Kalman Filter</button>
+            <button class="tab-btn" data-tab="diagnostics">Diagnostics &amp; Plots</button>
+            <button id="btn-export-logs" class="btn-primary">Export Snapshot (CSV/JSON)</button>
+            <a href="/api/logs/download/csv" class="btn-secondary" style="text-decoration:none;">Download CSV</a>
+            <button id="btn-refresh-logs" class="btn-secondary">Refresh Logs</button>
+          </div>
+        </div>
+        <div id="export-feedback" class="feedback" style="margin-bottom:10px;"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: DIAGNOSTICS & JULIA PLOTS -->
+    <section id="tab-diagnostics" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>GAIA 1D Kalman Filter Diagnostics</h2>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <label style="font-size:0.85rem;">Threshold τ:
+              <input type="number" id="kf-tau" value="3.0" step="0.1" min="0.5" style="width:65px; padding:4px;" />
+            </label>
+            <label style="font-size:0.85rem;">Q (opt):
+              <input type="number" id="kf-q" placeholder="auto" step="0.01" style="width:70px; padding:4px;" />
+            </label>
+            <label style="font-size:0.85rem;">R (opt):
+              <input type="number" id="kf-r" placeholder="auto" step="0.01" style="width:70px; padding:4px;" />
+            </label>
+            <button id="btn-diag-run" class="btn-primary" style="background:#7c3aed;">Run KF &amp; Plot</button>
+            <select id="kf-run-select" style="padding:6px; border-radius:6px; border:1px solid #cbd5e1;"></select>
+            <a id="btn-download-report" href="#" target="_blank" class="btn-secondary" style="text-decoration:none; display:none;">Download Combined PNG</a>
+          </div>
+        </div>
+
+        <div id="diag-kpis" class="kpi-grid"></div>
+        <div id="diag-status" class="feedback"></div>
+      </div>
+
+      <div id="plots-container" class="plots-stack mt-16" style="display:none;">
+        <div class="card">
+          <h3>1. Measured Latency (z<sub>t</sub>) vs. Kalman Filter Estimate (x&#770;<sub>t|t</sub>)</h3>
+          <img id="plot-latency" class="plot-img" alt="Latency KF Plot" />
+        </div>
+        <div class="card">
+          <h3>2. Standardized Innovation (r<sub>t</sub>) &amp; Threshold Bounds</h3>
+          <img id="plot-innovation" class="plot-img" alt="Standardized Innovation Plot" />
+        </div>
+        <div class="card">
+          <h3>3. State Divergence Indicator D(t) &amp; Anomaly Classification</h3>
+          <img id="plot-sdi" class="plot-img" alt="SDI Classification Plot" />
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header">
+          <h2>Diagnostic Audit Table</h2>
+          <label style="font-size:0.85rem; cursor:pointer;">
+            <input type="checkbox" id="filter-anomalies-only" /> Show Anomalies Only
+          </label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>tx_id</th>
+                <th>Action</th>
+                <th>z<sub>t</sub> (ms)</th>
+                <th>x&#770;<sub>t|t</sub> (ms)</th>
+                <th>r<sub>t</sub></th>
+                <th>D(t)</th>
+                <th>Classification</th>
+              </tr>
+            </thead>
+            <tbody id="diag-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
