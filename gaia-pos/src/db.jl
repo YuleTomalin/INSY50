@@ -6,6 +6,9 @@ using DataFrames
 
 const DB_PATH = normpath(joinpath(@__DIR__, "..", "db", "gaia.db"))
 
+const VALID_STATES = Set(["QUEUED", "PREPARING", "READY", "SERVED", "CANCELLED"])
+const TERMINAL_STATES = Set(["SERVED", "CANCELLED"])
+
 # High-resolution UTC epoch time in milliseconds (matches browser timeOrigin + now)
 now_epoch_ms() = time() * 1000.0
 
@@ -87,6 +90,12 @@ function create_order_tx(;
     terminal_type::String = "POS",
     s_client::String = "QUEUED"
 )
+    isempty(strip(table_label)) && error("table_label cannot be empty.")
+        isempty(items) && error("Order must contain at least one item.")
+        for item in items
+            Int(item[:quantity]) > 0 || error("Item quantity must be > 0.")
+        end
+
     return with_db() do db
         DBInterface.execute(db, "BEGIN IMMEDIATE;")
         try
@@ -182,6 +191,8 @@ function update_order_state_tx(;
     t_client::Float64,
     terminal_type::String = "KDS"
 )
+    new_state in VALID_STATES || error("Invalid order state: $new_state")
+    
     return with_db() do db
         DBInterface.execute(db, "BEGIN IMMEDIATE;")
         try
@@ -193,6 +204,10 @@ function update_order_state_tx(;
 
             isempty(cur_df) && error("Order $order_id not found.")
             s_server_prev = String(cur_df.server_state[1])
+
+            if s_server_prev in TERMINAL_STATES
+                error("Order $order_id is already in terminal state '$s_server_prev'.")
+            end
 
             # Check if client's perceived state disagreed with DB before update
             sdi_d = s_client_prev == s_server_prev ? 0 : 1

@@ -14,7 +14,12 @@ using .GaiaKalman
 include("plotting.jl")
 using .GaiaPlotting
 
+include("auth.jl")
+using .GaiaAuth
+
 const PUBLIC_DIR = normpath(joinpath(@__DIR__, "..", "public"))
+
+GaiaAuth.init_auth!()
 
 function json_response(data, status::Int = 200)
     return HTTP.Response(
@@ -32,6 +37,14 @@ function static_response(filename::String, content_type::String)
     return HTTP.Response(200, ["Content-Type" => content_type], read(path, String))
 end
 
+function require_admin(req::HTTP.Request)
+    user = GaiaAuth.get_authenticated_user(req)
+    if isnothing(user)
+        return json_response(Dict(:error => "Admin authentication required."), 401)
+    end
+    return nothing
+end
+
 # ---- Static Frontend Routes ----
 @get "/" function(req::HTTP.Request)
     return static_response("index.html", "text/html; charset=utf-8")
@@ -45,7 +58,51 @@ end
     return static_response("app.js", "application/javascript; charset=utf-8")
 end
 
-# ---- POS & KDS API Routes ----
+@get "/favicon.ico" function(req::HTTP.Request)
+    path = joinpath(PUBLIC_DIR, "favicon.ico")
+    isfile(path) || return HTTP.Response(204)
+    return HTTP.Response(200, ["Content-Type" => "image/x-icon"], read(path))
+end
+
+# ---- Admin Auth Routes ----
+@get "/api/auth/status" function(req::HTTP.Request)
+    user = GaiaAuth.get_authenticated_user(req)
+    return json_response(Dict(:authenticated => !isnothing(user), :username => user), 200)
+end
+
+@post "/api/auth/login" function(req::HTTP.Request)
+    try
+        body = JSON3.read(String(req.body))
+        username = String(get(body, :username, ""))
+        password = String(get(body, :password, ""))
+
+        if !GaiaAuth.verify_credentials(username, password)
+            return json_response(Dict(:error => "Invalid username or password."), 401)
+        end
+
+        token = GaiaAuth.create_session(username)
+        cookie = "$(GaiaAuth.COOKIE_NAME)=$(token); HttpOnly; SameSite=Strict; Path=/; Max-Age=28800"
+        return HTTP.Response(
+            200,
+            ["Content-Type" => "application/json; charset=utf-8", "Set-Cookie" => cookie],
+            JSON3.write(Dict(:authenticated => true, :username => username))
+        )
+    catch e
+        return json_response(Dict(:error => sprint(showerror, e)), 400)
+    end
+end
+
+@post "/api/auth/logout" function(req::HTTP.Request)
+    GaiaAuth.destroy_session!(req)
+    clear_cookie = "$(GaiaAuth.COOKIE_NAME)=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+    return HTTP.Response(
+        200,
+        ["Content-Type" => "application/json; charset=utf-8", "Set-Cookie" => clear_cookie],
+        JSON3.write(Dict(:authenticated => false))
+    )
+end
+
+# ---- Public POS & KDS API Routes (Zero Auth Latency) ----
 @get "/api/menu" function(req::HTTP.Request)
     return json_response(GaiaDB.get_active_menu())
 end
@@ -101,11 +158,14 @@ end
     end
 end
 
+# ---- Protected Admin Telemetry, Kalman Filter & Plot Routes ----
 @get "/api/logs" function(req::HTTP.Request)
+    auth_err = require_admin(req); !isnothing(auth_err) && return auth_err
     return json_response(GaiaDB.get_recent_logs(60))
 end
 
 @post "/api/logs/export" function(req::HTTP.Request)
+    auth_err = require_admin(req); !isnothing(auth_err) && return auth_err
     try
         res = GaiaLogPipeline.export_structured_logs(snapshot=true)
         return json_response(res, 200)
@@ -115,6 +175,7 @@ end
 end
 
 @get "/api/logs/download/csv" function(req::HTTP.Request)
+    auth_err = require_admin(req); !isnothing(auth_err) && return auth_err
     res = GaiaLogPipeline.export_structured_logs(snapshot=false)
     csv_content = read(res[:latest_csv_path], String)
     return HTTP.Response(
@@ -128,6 +189,7 @@ end
 end
 
 @post "/api/kf/run" function(req::HTTP.Request)
+    auth_err = require_admin(req); !isnothing(auth_err) && return auth_err
     try
         body = isempty(req.body) ? Dict() : JSON3.read(String(req.body))
         tau = Float64(get(body, :threshold_tau, 3.0))
@@ -153,14 +215,17 @@ end
 end
 
 @get "/api/kf/latest" function(req::HTTP.Request)
+    auth_err = require_admin(req); !isnothing(auth_err) && return auth_err
     return json_response(GaiaKalman.get_run_diagnostics(), 200)
 end
 
 @get "/api/kf/runs" function(req::HTTP.Request)
+    auth_err = require_admin(req); !isnothing(auth_err) && return auth_err
     return json_response(GaiaKalman.list_runs(25), 200)
 end
 
 @get "/api/kf/runs/{id}" function(req::HTTP.Request, id::String)
+    auth_err = require_admin(req); !isnothing(auth_err) && return auth_err
     try
         run_id = parse(Int, id)
         return json_response(GaiaKalman.get_run_diagnostics(run_id), 200)
@@ -170,6 +235,7 @@ end
 end
 
 @get "/api/kf/plots/{id}/{chart}" function(req::HTTP.Request, id::String, chart::String)
+    auth_err = require_admin(req); !isnothing(auth_err) && return auth_err
     try
         run_id = parse(Int, id)
         allowed = Dict(
@@ -188,7 +254,7 @@ end
     end
 end
 
-# Background incremental log-extraction loop (runs every 10s when new txs exist)
+# ---- Background Log Extractor ----
 @async begin
     last_tx_seen = -1
     while true
@@ -206,5 +272,5 @@ end
     end
 end
 
-println("Starting GAIA Local POS Server on http://localhost:8080 ...")
+println("Starting GAIA Local POS Server on http://127.0.0.1:8080 ...")
 serve(host="127.0.0.1", port=8080, async=false)

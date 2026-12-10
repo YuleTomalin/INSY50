@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GAIA — Restaurant POS & Telemetry</title>
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="/favicon.ico" type="image/x-icon" />
 </head>
 <body>
   <header class="topbar">
@@ -23,10 +24,32 @@
         <span>Simulate Stale Client (Desync)</span>
       </label>
       <button id="btn-sync-probe" class="btn-secondary">Run Sync Probe</button>
+      <span id="admin-status-badge" class="badge" style="background:#334155; color:#f8fafc;">Admin: Locked</span>
+      <button id="btn-admin-logout" class="btn-secondary" style="display:none;">Logout</button>
     </div>
   </header>
 
   <main>
+    <!-- ADMIN LOGIN GATE -->
+    <div id="admin-login-gate" class="card" style="max-width:420px; margin:40px auto; display:none;">
+      <h2>Administrator / Evaluator Login</h2>
+      <p style="font-size:0.85rem; color:#64748b; margin-top:0;">
+        POS &amp; KDS terminals remain open. Sign in to access telemetry logs, 1D Kalman Filter runs, and plots.
+      </p>
+      <form id="admin-login-form">
+        <div class="form-row">
+          <label for="admin-user" style="width:90px;">Username:</label>
+          <input type="text" id="admin-user" value="admin" required />
+        </div>
+        <div class="form-row">
+          <label for="admin-pass" style="width:90px;">Password:</label>
+          <input type="password" id="admin-pass" placeholder="Enter password" required />
+        </div>
+        <button type="submit" class="btn-primary" style="width:100%;">Unlock Admin Diagnostics</button>
+      </form>
+      <div id="admin-login-error" class="feedback" style="color:#dc2626;"></div>
+    </div>
+    
     <!-- TAB 1: POS TERMINAL -->
     <section id="tab-pos" class="tab-panel active">
       <div class="pos-layout">

@@ -1,3 +1,11 @@
+const escapeHtml = (str) =>
+  String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+
 // High-resolution UTC epoch ms anchored to browser timeOrigin
 const nowEpochMs = () => performance.timeOrigin + performance.now();
 
@@ -12,11 +20,12 @@ const state = {
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
-    if (btn.dataset.tab === "telemetry") loadLogs();
-    if (btn.dataset.tab === "diagnostics") loadDiagnosticsTab();
+    activeTab = btn.dataset.tab;
+    updateAdminGateVisibility();
+
+    if (activeTab === "telemetry" && adminAuth.authenticated) loadLogs();
+    if (activeTab === "diagnostics" && adminAuth.authenticated) loadDiagnosticsTab();
   });
 });
 
@@ -34,9 +43,9 @@ async function loadMenu() {
     const div = document.createElement("div");
     div.className = "menu-item";
     div.innerHTML = `
-      <div class="cat">${item.category}</div>
-      <div class="name">${item.name}</div>
-      <div class="price">₱${Number(item.price).toFixed(2)}</div>
+      <div class="cat">${escapeHtml(item.category)}</div>
+      <div class="name">${escapeHtml(item.name)}</div>
+      <div class="price">₱${escapeHtml(Number(item.price).toFixed(2))}</div>
     `;
     div.addEventListener("click", () => addToCart(item));
     grid.appendChild(div);
@@ -126,23 +135,23 @@ function renderOrders() {
   kdsContainer.innerHTML = "";
 
   state.clientOrders.forEach((order) => {
-    const itemsHtml = order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ");
+    const itemsHtml = order.items.map((i) => `${escapeHtml(i.quantity)}× ${escapeHtml(i.name)}`).join(", ");
 
     // POS Tracker Card (shows client-cached state)
     const posCard = document.createElement("div");
     posCard.className = "order-card";
     posCard.innerHTML = `
-      <div><strong>#${order.order_id}</strong> (${order.table_label})
-        <span class="badge ${order.server_state}">${order.server_state}</span>
+      <div><strong>#${escapeHtml(order.order_id)}</strong> (${order.table_label})
+        <span class="badge ${escapeHtml(order.server_state)}">${escapeHtml(order.server_state)}</span>
       </div>
       <div style="font-size:0.85rem; margin-top:6px;">${itemsHtml}</div>
       <div class="order-actions">
-        ${order.server_state === "READY"
+        ${escapeHtml(order.server_state === "READY"
           ? `<button class="btn-sm btn-ok" data-next="SERVED">Mark Served</button>`
-          : ""}
-        ${order.server_state !== "CANCELLED" && order.server_state !== "SERVED"
+          : "")}
+        ${escapeHtml(order.server_state !== "CANCELLED" && order.server_state !== "SERVED"
           ? `<button class="btn-sm btn-danger" data-next="CANCELLED">Cancel</button>`
-          : ""}
+          : "")}
       </div>
     `;
     posCard.querySelectorAll("button").forEach((btn) => {
@@ -234,14 +243,14 @@ async function loadLogs() {
     const tr = document.createElement("tr");
     if (row.sdi_d === 1) tr.classList.add("desync-row");
     tr.innerHTML = `
-      <td>${row.tx_id}</td>
-      <td>${row.order_id ?? "—"}</td>
-      <td>${row.terminal_type}</td>
-      <td>${row.action_type}</td>
-      <td>${Number(row.latency_ms).toFixed(3)}</td>
-      <td>${row.s_client}</td>
-      <td>${row.s_server}</td>
-      <td>${row.sdi_d}</td>
+      <td>${escapeHtml(row.tx_i)}</td>
+      <td>${escapeHtml(row.order_id ?? "—")}</td>
+      <td>${escapeHtml(row.terminal_type)}</td>
+      <td>${escapeHtml(row.action_type)}</td>
+      <td>${escapeHtml(Number(row.latency_ms).toFixed(3))}</td>
+      <td>${escapeHtml(row.s_client)}</td>
+      <td>${escapeHtml(row.s_server)}</td>
+      <td>${escapeHtml(row.sdi_d)}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -252,6 +261,7 @@ document.getElementById("btn-refresh-kds").addEventListener("click", () => loadO
 document.getElementById("btn-refresh-logs").addEventListener("click", loadLogs);
 
 // Initial load + gentle 5s polling (paused when Simulate Desync is active)
+refreshAuthStatus();
 loadMenu();
 loadOrders(true);
 setInterval(() => loadOrders(false), 5000);
@@ -403,3 +413,68 @@ document.getElementById("kf-run-select").addEventListener("change", (e) => {
   renderRunDiagnostics(e.target.value);
 });
 document.getElementById("filter-anomalies-only").addEventListener("change", renderDiagTable);
+
+const ADMIN_TABS = new Set(["telemetry", "diagnostics"]);
+let adminAuth = { authenticated: false, username: null };
+let activeTab = "pos";
+
+async function refreshAuthStatus() {
+  const res = await fetch("/api/auth/status");
+  adminAuth = await res.json();
+  const badge = document.getElementById("admin-status-badge");
+  const logoutBtn = document.getElementById("btn-admin-logout");
+
+  if (adminAuth.authenticated) {
+    badge.textContent = `Admin: ${adminAuth.username}`;
+    badge.style.background = "#16a34a";
+    logoutBtn.style.display = "inline-block";
+  } else {
+    badge.textContent = "Admin: Locked";
+    badge.style.background = "#334155";
+    logoutBtn.style.display = "none";
+  }
+  updateAdminGateVisibility();
+}
+
+function updateAdminGateVisibility() {
+  const gate = document.getElementById("admin-login-gate");
+  const needsAuth = ADMIN_TABS.has(activeTab) && !adminAuth.authenticated;
+
+  if (needsAuth) {
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+    gate.style.display = "block";
+  } else {
+    gate.style.display = "none";
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+    document.getElementById(`tab-${activeTab}`).classList.add("active");
+  }
+}
+
+document.getElementById("admin-login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const username = document.getElementById("admin-user").value.trim();
+  const password = document.getElementById("admin-pass").value;
+  const errEl = document.getElementById("admin-login-error");
+  errEl.textContent = "";
+
+  const res = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password })
+  });
+  const data = await res.json();
+
+  if (res.ok) {
+    document.getElementById("admin-pass").value = "";
+    await refreshAuthStatus();
+    if (activeTab === "telemetry") loadLogs();
+    if (activeTab === "diagnostics") loadDiagnosticsTab();
+  } else {
+    errEl.textContent = data.error || "Login failed.";
+  }
+});
+
+document.getElementById("btn-admin-logout").addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  await refreshAuthStatus();
+});
